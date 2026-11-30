@@ -47,11 +47,13 @@ class TestItemGroupDef(TestCase):
         self.assertEqual(mdv.Standards.Standard[1].Version, "2011-12-09")
 
     def test_add_class(self):
-        def_class = DEFINE.Class(Name="FINDINGS")
-        def_class.SubClass.append(DEFINE.SubClass(Name="SUBFINDINGS", ParentClass="FINDINGS"))
+        # CT terms: TIME-TO-EVENT is an ItemGroupSubClass beneath BASIC DATA STRUCTURE
+        def_class = DEFINE.Class(Name="BASIC DATA STRUCTURE")
+        def_class.SubClass.append(DEFINE.SubClass(Name="TIME-TO-EVENT",
+                                                  ParentClass="BASIC DATA STRUCTURE"))
         self.igd.Class = def_class
-        self.assertEqual(self.igd.Class.Name, "FINDINGS")
-        self.assertEqual(self.igd.Class.SubClass[0].ParentClass, "FINDINGS")
+        self.assertEqual(self.igd.Class.Name, "BASIC DATA STRUCTURE")
+        self.assertEqual(self.igd.Class.SubClass[0].ParentClass, "BASIC DATA STRUCTURE")
 
     def test_add_send_class(self):
         attrs = self.set_itemgroupdef_attributes()

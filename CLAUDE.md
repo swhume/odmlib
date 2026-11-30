@@ -35,7 +35,7 @@ pip install -e .
 ## Claude Code Skill
 
 This repository contains a Claude Code skill for odmlib at `.claude/skills/odmlib/`
-(SKILL.md, four `references/*.md`, eight runnable `examples/*.py`). Because it lives under
+(SKILL.md, four `references/*.md`, nine runnable `examples/*.py`). Because it lives under
 `.claude/skills/` in this repo, it is active automatically when working *in* this repository.
 
 It is **not** shipped in the PyPI package. To use it elsewhere, copy the directory into the
@@ -52,7 +52,7 @@ prose, and three test files guard the machine-checkable half:
 
 ```bash
 python -m pytest tests/test_skill_contract.py    # signatures, front matter, import surface
-python -m pytest tests/test_skill_examples.py    # all 8 examples must exit 0
+python -m pytest tests/test_skill_examples.py    # all 9 examples must exit 0
 python -m pytest tests/test_skill_bundle.py      # packed bundle matches source
 ```
 
@@ -285,8 +285,9 @@ Uses Cerberus schemas (see `rules/metadata_schema.py` in each model package):
 
 Spec rules the XSD cannot express. The engine is `odmlib/business_rules.py`
 (`Rule`, `BusinessRuleChecker`, `create_rule_checker(model_package)`). A rule set is a
-`RULES` tuple in `odmlib/<model_package>/rules/business_rules.py`; only `odm_2_0` has one
-(9 rules, IDs `ODM20-*`). They run only through `checker.check(root)`,
+`RULES` tuple in `odmlib/<model_package>/rules/business_rules.py`: `odm_2_0` has 9
+(`ODM20-*`) and `define_2_1` has 2 (`DEF21-SC01/SC02`, the SubClass hierarchy). They run
+only through `checker.check(root)`,
 `root.verify_business_rules(checker)`, or `validate(..., rule_checker=checker)`, the
 fourth layer. Loading never runs them.
 
@@ -301,8 +302,12 @@ fourth layer. Loading never runs them.
 - A rule needing metadata (ODM20-M01) yields `Skip`, recorded in `checker.skipped`. It does
   not report a finding when the metadata or the definition is missing; dangling
   references are the OID checker's job.
-- Checks shared across models (the SubClass `ParentClass` hierarchy) live in
-  `business_rules.py`, so Define-XML 2.1 can register them under its own IDs.
+- Checks shared across models live in `business_rules.py` and are registered by each
+  model under its own IDs: `check_subclass_parent`/`check_subclass_cycles` are both
+  `ODM20-SC01/02` and `DEF21-SC01/02`. The cycle algorithm is
+  `subclass_hierarchy.find_cycles`, shared with the model helpers below.
+- Keep the `define_2_1` set to model-content rules. The 225 published Define-XML rules
+  stay in defineutils.
 - `ODM20_SPEC_ISSUES.md` records every ODM v2.0 spec/XSD conflict and odmlib's behaviour
   for it. Update it when a rule is added. Upstream example content that breaks a rule is
   pinned in `tests/test_odm_2_0_business_rules.py::KNOWN_RULE_FINDINGS`, by equality.
@@ -397,6 +402,17 @@ Define-XML models extend base ODM elements with additional attributes/elements:
 - Register "def" namespace (v2.0: `http://www.cdisc.org/ns/def/v2.0`, v2.1: `http://www.cdisc.org/ns/def/v2.1`)
 - Use `XMLDefineLoader` / `JSONDefineLoader` instead of standard loaders
 
+### SubClass hierarchy (Define-XML 2.1 and ODM 2.0, 0.3.0)
+
+`SubClass` is an EMPTY element in both XSDs: never model nested SubClasses. A multi-level
+hierarchy is flat SubClasses linked by `ParentClass`; one without `ParentClass` sits under
+the Class. `Class.subclass_tree()` (nested dicts of names) and
+`SubClass.parent_chain(klass)` (the Class is passed in, since a SubClass has no back
+reference) come from `odmlib/subclass_hierarchy.py`. Both raise `OdmlibValidationError`
+on a duplicate name, an unknown `ParentClass` or a cycle. Define 2.1's `Class.Name`,
+`SubClass.Name` and `SubClass.ParentClass` are `_open` value sets (the CT terms are
+documentation; the XSD is the backstop); ODM 2.0's are closed, as its XSD is.
+
 ## Common Patterns
 
 ### Creating ODM Objects Bottom-Up
@@ -432,14 +448,21 @@ loader = LD.ODMLoader(OL.XMLODMLoader(model_package="odm_2_0"))
 
 The `dataset_json_1_1` package provides a pair of classes for flattening and rebuilding Define-XML v2.1:
 
-- **`DefineFlattener`** (`odmlib/dataset_json_1_1/define_flattener.py`): Converts a loaded Define-XML v2.1 object tree into 11 core tabular Dataset-JSON datasets (study, standards, datasets, variables, value_level, where_clauses, methods, comments, documents, codelists, codelist_terms) **plus 2 lossless-roundtrip extension datasets** (`aliases`, `origins`). The extensions are listed in `EXTRA_TABLE_NAMES`; `flatten_all()`/`write_all()` always emit all 13.
-- **`DefineBuilder`** (`odmlib/dataset_json_1_1/define_builder.py`): The inverse — reconstructs a full Define-XML v2.1 ODM object tree from those datasets. Enables authoring Define-XML from tabular sources (Excel, CSV, databases). The `aliases`/`origins` datasets are **optional**: `read_all()` skips them if absent and the builder behaves exactly as before (backward compatible) — they are applied via no-op-when-absent post-passes (`_apply_aliases`, `_apply_origins`).
+- **`DefineFlattener`** (`odmlib/dataset_json_1_1/define_flattener.py`): Converts a loaded Define-XML v2.1 object tree into 11 core tabular Dataset-JSON datasets (study, standards, datasets, variables, value_level, where_clauses, methods, comments, documents, codelists, codelist_terms) **plus 3 lossless-roundtrip extension datasets** (`aliases`, `origins`, `subclasses`). The extensions are listed in `EXTRA_TABLE_NAMES`; `flatten_all()`/`write_all()` always emit all 14. `subclasses` (0.3.0) holds every SubClass with its `ParentClass`; the datasets table's `SubClassName` column still holds only the first.
+- **`DefineBuilder`** (`odmlib/dataset_json_1_1/define_builder.py`): The inverse — reconstructs a full Define-XML v2.1 ODM object tree from those datasets. Enables authoring Define-XML from tabular sources (Excel, CSV, databases). The `aliases`/`origins`/`subclasses` datasets are **optional**: `read_all()` skips them if absent and the builder behaves exactly as before (backward compatible) — they are applied via no-op-when-absent post-passes (`_apply_aliases`, `_apply_origins`, `_apply_subclasses`). Add a new extension to `EXTRA_TABLE_NAMES` in **both** classes.
 - **Escape hatch:** `DefineBuilder.add_post_build_hook(fn)` runs `fn(odm_root)` just before `build()` returns (mutate in place, or return a replacement root) for any element the datasets still cannot express. The fluent `ODMBuilder` has the analogous `attach(parent, element)` / `attach_to_current(element)` plus a `current` property.
+
+### ODMBuilder (`odmlib/builder.py`)
+
+- Supports `odm_1_3_2` and `odm_2_0`. The ODM 2.0 metadata methods (0.3.0: `add_standard`, `add_comment_def`, `add_leaf`, `add_where_clause_def`, `add_value_list_def`, `add_nested_item_group_ref`, `with_document_ref`, `with_value_list_ref`, `with_where_clause_ref`, `with_coding`, `with_origin`, `with_prompt`, `with_definition`, `with_completion_instructions`) call `_require_v2` **first** and raise `RuntimeError` under any other model, Define-XML included (decision D8). Under `define_2_0`/`define_2_1` even `add_metadata_version()` fails (a Define `Study` holds one MetaDataVersion, not a list), so build Define-XML with the model classes.
+- The builder records every element it creates in `_recent`. `attach_to_current` tries them most recent first; each `with_*` targets the latest element of the types its docstring names (`_latest`). `add_item_ref` goes to `_ref_container`, the latest ItemGroupDef or ValueListDef. `add_study`/`add_metadata_version` reset the scope.
+- `build()` calls `_put_in_model_order`, so call order never breaks `verify_order()`.
+- The builder does not check OIDs (user decision, P6): duplicates and dangling references are `validate(oid_checker=...)`'s job, and `tests/test_builder.py` pins that.
 
 ```python
 from odmlib.dataset_json_1_1 import DefineFlattener, DefineBuilder
 
-# Flatten: Define-XML -> 11 Dataset-JSON tables
+# Flatten: Define-XML -> 14 Dataset-JSON tables (11 core + 3 extensions)
 flat = DefineFlattener(odm_root).flatten_all()
 flattener.write_all('/output/dir')
 

@@ -6,6 +6,8 @@ Covers:
 - Error handling for out-of-order calls.
 - XML and JSON round-trip from a builder-produced document.
 - with_description() helper.
+- ODM 2.0 metadata methods, their odm_2_0-only guards, the P6.3 fixes, and
+  hardening: calls in any order, scope resets, OID collisions (0.3.0 plan, P6.3).
 """
 import os
 import tempfile
@@ -732,3 +734,429 @@ class TestODMBuilderEscapeHatch(TestCase):
         self.assertEqual(cur["mdv"].OID, "MDV.EH")
         self.assertEqual(cur["item_group_def"].OID, "IG.DM")
         self.assertIsNone(cur["item_def"])
+
+
+# ---------------------------------------------------------------------------
+# ODM 2.0 metadata methods, fixes and hardening (0.3.0 plan, P6.3)
+# ---------------------------------------------------------------------------
+
+def _v2_namespaces():
+    import odmlib.ns_registry as NS
+    NS.NamespaceRegistry(prefix="odm", uri="http://www.cdisc.org/ns/odm/v2.0",
+                         is_default=True, is_reset=True)
+
+
+def _v2_base(model_package="odm_2_0"):
+    return (ODMBuilder(model_package)
+            .set_file(FileOID="ODM.B2", FileType="Snapshot",
+                      CreationDateTime="2026-11-30T00:00:00", ODMVersion="2.0",
+                      Granularity="Metadata")
+            .add_study(OID="ST.VS", study_name="VS", study_description="Vital signs",
+                       protocol_name="P-VS")
+            .add_metadata_version(OID="MDV.1", Name="CRFs"))
+
+
+def _v2_full():
+    """Every ODM 2.0 metadata method, with every reference resolvable."""
+    return (_v2_base()
+            .add_standard(OID="STD.IG", Name="SDTMIG", Type="IG", Version="3.4",
+                          Status="Final")
+            .add_standard(OID="STD.CT", Name="CDISC/NCI", Type="CT", Version="2024-03-29",
+                          Status="Final", PublishingSet="SDTM")
+            .add_leaf(ID="LF.ACRF", href="acrf.pdf", title="Annotated CRF")
+            .add_comment_def(OID="COM.VS", text="Collected at every visit")
+            .with_document_ref("LF.ACRF", pages=[3, 4])
+            .add_study_event_def(OID="SE.SCR", Name="Screening", Repeating="No",
+                                 Type="Scheduled")
+            .with_coding("C48262", "http://www.cdisc.org")
+            .add_item_group_ref(ItemGroupOID="IG.VS_FORM", Mandatory="Yes")
+            .add_item_group_def(OID="IG.VS_FORM", Name="Vital Signs", Repeating="No",
+                                Type="Form")
+            .add_item_ref(ItemOID="IT.VSDAT", Mandatory="Yes", OrderNumber=1)
+            .add_nested_item_group_ref(ItemGroupOID="IG.VS", Mandatory="Yes", OrderNumber=2)
+            .add_item_group_def(OID="IG.VS", Name="Measurements", Repeating="Simple",
+                                Type="Section", CommentOID="COM.VS")
+            .with_coding("C25717", "http://www.cdisc.org")
+            .add_item_ref(ItemOID="IT.VSTESTCD", Mandatory="Yes", OrderNumber=1)
+            .add_item_ref(ItemOID="IT.VSORRES", Mandatory="Yes", OrderNumber=2)
+            .with_origin("Collected", "Investigator", description="Entered on the CRF")
+            .with_document_ref("LF.ACRF", first_page=3, last_page=4)
+            .add_item_def(OID="IT.VSDAT", Name="VSDAT", DataType="date")
+            .with_prompt("Date")
+            .add_item_def(OID="IT.VSTESTCD", Name="VSTESTCD", DataType="text")
+            .with_codelist_ref("CL.VSTESTCD")
+            .add_item_def(OID="IT.VSORRES", Name="VSORRES", DataType="text")
+            .with_question("Result")
+            .with_prompt("Result")
+            .with_definition("The result as originally collected.")
+            .with_completion_instructions("Record the result exactly as measured.")
+            .with_value_list_ref("VL.VSORRES")
+            .with_coding("C70856", "http://www.cdisc.org")
+            .add_item_def(OID="IT.SYSBP", Name="SYSBP", DataType="integer")
+            .add_code_list(OID="CL.VSTESTCD", Name="Test Code", DataType="text", items=[
+                {"CodedValue": "SYSBP", "Decode": "Systolic Blood Pressure",
+                 "Coding": [{"Code": "C25298", "System": "http://www.cdisc.org"}]},
+                {"CodedValue": "DIABP"}])
+            .with_coding("C25299", "http://www.cdisc.org")
+            .add_where_clause_def("WC.SYSBP", [
+                {"ItemOID": "IT.VSTESTCD", "Comparator": "EQ", "CheckValue": "SYSBP"}])
+            .add_value_list_def("VL.VSORRES", description="Results by test")
+            .add_item_ref(ItemOID="IT.SYSBP", Mandatory="No", OrderNumber=1)
+            .with_where_clause_ref("WC.SYSBP")
+            .with_origin("Derived", source_items=[
+                {"ItemOID": "IT.VSORRES", "Resource": [{"Type": "ODM", "Name": "VSORRES"}]}])
+            .add_method_def(OID="MT.1", Name="M", Type="Computation", description="d")
+            .with_document_ref("LF.ACRF", pages="7"))
+
+
+class TestODMBuilderV2Metadata(TestCase):
+    """Each new ODM 2.0 method, in one document that is XSD-valid and checks clean."""
+
+    @classmethod
+    def setUpClass(cls):
+        from odmlib.odm_parser import ODMSchemaValidator
+        cls.validator = ODMSchemaValidator(standard="odm", version="2.0")
+
+    def setUp(self):
+        _v2_namespaces()
+        self.odm = _v2_full().build()
+        self.mdv = self.odm.Study[0].MetaDataVersion[0]
+
+    def _by_oid(self, name, oid):
+        return next(e for e in getattr(self.mdv, name) if e.OID == oid)
+
+    def test_document_is_xsd_valid(self):
+        errors = [str(e).splitlines()[0] for e in
+                  self.validator.xsd.iter_errors(self.odm.to_xml_string())]
+        self.assertEqual(errors, [])
+
+    def test_document_passes_order_oid_and_rule_checks(self):
+        from odmlib import create_oid_checker, create_rule_checker
+        self.assertEqual(self.odm.validate(
+            collect_errors=True, oid_checker=create_oid_checker("odm_2_0"),
+            rule_checker=create_rule_checker("odm_2_0")), [])
+
+    def test_document_round_trips_through_xml_and_json(self):
+        import odmlib.loader as LD
+        import odmlib.odm_loader as OL
+        xml = self.odm.to_xml_string()
+        xml_loader = LD.ODMLoader(OL.XMLODMLoader(model_package="odm_2_0"))
+        self.assertEqual(
+            xml_loader.create_odmlib(xml_loader.load_odm_string(xml), "ODM").to_xml_string(), xml)
+        json_loader = LD.ODMLoader(OL.JSONODMLoader(model_package="odm_2_0"))
+        loaded = json_loader.create_odmlib(json_loader.load_odm_string(self.odm.to_json()), "ODM")
+        self.assertEqual(loaded.to_dict(), self.odm.to_dict())
+
+    def test_standards(self):
+        standards = self.mdv.Standards.Standard
+        self.assertEqual([(s.OID, s.Name, s.Type) for s in standards],
+                         [("STD.IG", "SDTMIG", "IG"), ("STD.CT", "CDISC/NCI", "CT")])
+        self.assertEqual(standards[1].PublishingSet, "SDTM")
+        self.assertNotIn("PublishingSet", standards[0].__dict__)
+
+    def test_comment_def_and_leaf_with_document_ref(self):
+        comment = self._by_oid("CommentDef", "COM.VS")
+        self.assertEqual(comment.Description.TranslatedText[0]._content,
+                         "Collected at every visit")
+        self.assertEqual(comment.DocumentRef[0].LeafID, "LF.ACRF")
+        page = comment.DocumentRef[0].PDFPageRef[0]
+        self.assertEqual((page.Type, page.PageRefs), ("PhysicalRef", "3 4"))
+        leaf = self.mdv.Leaf[0]
+        self.assertEqual((leaf.ID, leaf.href, leaf.Title._content),
+                         ("LF.ACRF", "acrf.pdf", "Annotated CRF"))
+
+    def test_document_ref_targets_the_latest_origin_or_method(self):
+        origin = self._by_oid("ItemGroupDef", "IG.VS").ItemRef[1].Origin[0]
+        page = origin.DocumentRef[0].PDFPageRef[0]
+        self.assertEqual((page.FirstPage, page.LastPage), (3, 4))
+        self.assertNotIn("PageRefs", page.__dict__)
+        method = self._by_oid("MethodDef", "MT.1")
+        self.assertEqual(method.DocumentRef[0].PDFPageRef[0].PageRefs, "7")
+
+    def test_where_clause_and_value_list(self):
+        check = self._by_oid("WhereClauseDef", "WC.SYSBP").RangeCheck[0]
+        self.assertEqual((check.ItemOID, check.Comparator, check.CheckValue[0]._content),
+                         ("IT.VSTESTCD", "EQ", "SYSBP"))
+        vld = self._by_oid("ValueListDef", "VL.VSORRES")
+        self.assertEqual(vld.Description.TranslatedText[0]._content, "Results by test")
+        self.assertEqual(vld.ItemRef[0].ItemOID, "IT.SYSBP")
+        self.assertEqual(vld.ItemRef[0].WhereClauseRef[0].WhereClauseOID, "WC.SYSBP")
+        self.assertEqual(self._by_oid("ItemDef", "IT.VSORRES").ValueListRef.ValueListOID,
+                         "VL.VSORRES")
+
+    def test_item_def_texts_and_coding(self):
+        item = self._by_oid("ItemDef", "IT.VSORRES")
+        self.assertEqual(item.Prompt.TranslatedText[0]._content, "Result")
+        self.assertEqual(item.Definition.TranslatedText[0]._content,
+                         "The result as originally collected.")
+        self.assertEqual(item.CRFCompletionInstructions.TranslatedText[0]._content,
+                         "Record the result exactly as measured.")
+        self.assertEqual(item.Prompt.TranslatedText[0].Type, "text/plain")
+        self.assertEqual(item.Coding[0].Code, "C70856")
+
+    def test_coding_targets(self):
+        self.assertEqual(self.mdv.StudyEventDef[0].Coding[0].Code, "C48262")
+        self.assertEqual(self._by_oid("ItemGroupDef", "IG.VS").Coding[0].Code, "C25717")
+        items = self._by_oid("CodeList", "CL.VSTESTCD").CodeListItem
+        self.assertEqual([c.Code for c in items[0].Coding], ["C25298"])
+        self.assertEqual([c.Code for c in items[1].Coding], ["C25299"])  # the last item
+
+    def test_origins(self):
+        collected = self._by_oid("ItemGroupDef", "IG.VS").ItemRef[1].Origin[0]
+        self.assertEqual((collected.Type, collected.Source), ("Collected", "Investigator"))
+        self.assertEqual(collected.Description.TranslatedText[0]._content,
+                         "Entered on the CRF")
+        derived = self._by_oid("ValueListDef", "VL.VSORRES").ItemRef[0].Origin[0]
+        source = derived.SourceItems.SourceItem[0]
+        self.assertEqual((source.ItemOID, source.Resource[0].Name), ("IT.VSORRES", "VSORRES"))
+
+    def test_nested_item_group_ref_keeps_the_interleaving(self):
+        form = self._by_oid("ItemGroupDef", "IG.VS_FORM")
+        self.assertEqual([type(c).__name__ for c in form.children("ItemRef", "ItemGroupRef")],
+                         ["ItemRef", "ItemGroupRef"])
+        refs = (_v2_base()
+                .add_item_group_def(OID="IG.F", Name="F", Repeating="No", Type="Form")
+                .add_nested_item_group_ref(ItemGroupOID="IG.A", Mandatory="Yes")
+                .add_item_ref(ItemOID="IT.X", Mandatory="No")
+                .add_nested_item_group_ref(ItemGroupOID="IG.B", Mandatory="Yes")
+                .build().Study[0].MetaDataVersion[0].ItemGroupDef[0])
+        self.assertEqual([getattr(c, "ItemGroupOID", getattr(c, "ItemOID", None))
+                          for c in refs.children("ItemRef", "ItemGroupRef")],
+                         ["IG.A", "IT.X", "IG.B"])
+
+    def test_item_group_ref_still_goes_to_the_study_event(self):
+        self.assertEqual(self.mdv.StudyEventDef[0].ItemGroupRef[0].ItemGroupOID, "IG.VS_FORM")
+
+
+class TestODMBuilderV2Guards(TestCase):
+    """The ODM 2.0 methods are odm_2_0 only (D8); each needs its prerequisite."""
+
+    CALLS = {
+        "add_standard": lambda b: b.add_standard("STD.1", "SDTMIG", "IG", "3.4", "Final"),
+        "add_comment_def": lambda b: b.add_comment_def("COM.1", "text"),
+        "add_leaf": lambda b: b.add_leaf("LF.1", "a.pdf", "A"),
+        "add_where_clause_def": lambda b: b.add_where_clause_def(
+            "WC.1", [{"ItemOID": "IT.A", "Comparator": "EQ", "CheckValue": "X"}]),
+        "add_value_list_def": lambda b: b.add_value_list_def("VL.1"),
+        "with_document_ref": lambda b: b.with_document_ref("LF.1"),
+        "with_value_list_ref": lambda b: b.with_value_list_ref("VL.1"),
+        "with_where_clause_ref": lambda b: b.with_where_clause_ref("WC.1"),
+        "with_coding": lambda b: b.with_coding("C1", "http://www.cdisc.org"),
+        "with_origin": lambda b: b.with_origin("Collected"),
+        "with_prompt": lambda b: b.with_prompt("P"),
+        "with_definition": lambda b: b.with_definition("D"),
+        "with_completion_instructions": lambda b: b.with_completion_instructions("C"),
+        "add_nested_item_group_ref": lambda b: b.add_nested_item_group_ref(
+            ItemGroupOID="IG.B", Mandatory="Yes"),
+    }
+
+    def _other_model(self, package):
+        """The model check comes before every other check, so no context is needed.
+
+        ODM 1.3.2 gets a full context anyway, to show it is the model that is refused.
+        """
+        if package != "odm_1_3_2":
+            return ODMBuilder(package)
+        return (ODMBuilder(package)
+                .add_study(OID="S", study_name="S", study_description="D", protocol_name="P")
+                .add_metadata_version(OID="M", Name="V")
+                .add_item_group_def(OID="IG.A", Name="A", Repeating="No")
+                .add_item_ref(ItemOID="IT.A", Mandatory="Yes")
+                .add_item_def(OID="IT.A", Name="A", DataType="text"))
+
+    def test_raise_under_other_models(self):
+        for package in ("odm_1_3_2", "define_2_0", "define_2_1"):
+            for name, call in self.CALLS.items():
+                with self.subTest(model=package, method=name):
+                    with self.assertRaises(RuntimeError) as raised:
+                        call(self._other_model(package))
+                    self.assertIn("odm_2_0", str(raised.exception))
+
+    def test_prerequisites(self):
+        """Before a MetaDataVersion, ItemDef, ItemRef, ... each method says what is missing."""
+        empty_mdv = _v2_base()
+        for name, call in self.CALLS.items():
+            with self.subTest(method=name):
+                with self.assertRaises(RuntimeError) as raised:
+                    call(ODMBuilder("odm_2_0") if name.startswith("add_") and name not in (
+                        "add_nested_item_group_ref",) else empty_mdv)
+                self.assertIn("before", str(raised.exception))
+
+    def test_where_clause_needs_a_range_check(self):
+        from odmlib.exceptions import OdmlibValidationError
+        with self.assertRaises(OdmlibValidationError):
+            _v2_base().add_where_clause_def("WC.1", [])
+
+    def test_coding_a_code_list_without_items_raises(self):
+        b = _v2_base().add_code_list(OID="CL.1", Name="C", DataType="text")
+        with self.assertRaises(RuntimeError):
+            b.with_coding("C1", "http://www.cdisc.org")
+
+    def test_coding_in_items_needs_odm_2_0(self):
+        b = (ODMBuilder()
+             .add_study(OID="S", study_name="S", study_description="D", protocol_name="P")
+             .add_metadata_version(OID="M", Name="V"))
+        with self.assertRaises(RuntimeError):
+            b.add_code_list(OID="CL.1", Name="C", DataType="text", items=[
+                {"CodedValue": "A", "Coding": [{"Code": "C1", "System": "S"}]}])
+
+
+class TestODMBuilderFixes(TestCase):
+    """The three P6.3 fixes."""
+
+    def setUp(self):
+        _v2_namespaces()
+
+    def test_v2_code_list_item_without_decode(self):
+        """ODM 2.0 has no EnumeratedItem; this raised AttributeError before 0.3.0."""
+        odm = (_v2_base()
+               .add_code_list(OID="CL.1", Name="C", DataType="text",
+                              items=[{"CodedValue": "A"}, {"CodedValue": "B", "Decode": "Bee"}])
+               .build())
+        items = odm.Study[0].MetaDataVersion[0].CodeList[0].CodeListItem
+        self.assertEqual([i.CodedValue for i in items], ["A", "B"])
+        self.assertNotIn("Decode", items[0].__dict__)
+        self.assertEqual(items[1].Decode.TranslatedText[0]._content, "Bee")
+
+    def test_v1_code_list_without_decode_is_still_an_enumerated_item(self):
+        odm = (ODMBuilder()
+               .set_file(FileOID="F", FileType="Snapshot", CreationDateTime="2024-01-01T00:00:00")
+               .add_study(OID="S", study_name="S", study_description="D", protocol_name="P")
+               .add_metadata_version(OID="M", Name="V")
+               .add_code_list(OID="CL.1", Name="C", DataType="text", items=[{"CodedValue": "A"}])
+               .build())
+        self.assertEqual(odm.Study[0].MetaDataVersion[0].CodeList[0].EnumeratedItem[0].CodedValue,
+                         "A")
+
+    def test_attach_to_current_targets_the_most_recent_container(self):
+        import odmlib.odm_2_0.model as M
+        b = (_v2_base()
+             .add_study_event_def(OID="SE.1", Name="S", Repeating="No", Type="Scheduled")
+             .add_item_group_def(OID="IG.A", Name="A", Repeating="No", Type="Form"))
+        b.attach_to_current(M.Alias(Context="SDTM", Name="AE"))   # both accept Alias
+        mdv = b.build().Study[0].MetaDataVersion[0]
+        self.assertEqual(mdv.ItemGroupDef[0].Alias[0].Name, "AE")
+        self.assertNotIn("Alias", mdv.StudyEventDef[0].__dict__)
+
+    def test_attach_to_current_falls_back_to_an_older_parent(self):
+        import odmlib.odm_2_0.model as M
+        b = (_v2_base()
+             .add_item_group_def(OID="IG.A", Name="A", Repeating="No", Type="Form")
+             .add_item_def(OID="IT.A", Name="A", DataType="text"))
+        b.attach_to_current(M.Class(Name="FINDINGS"))           # only the ItemGroupDef holds one
+        self.assertEqual(b.build().Study[0].MetaDataVersion[0].ItemGroupDef[0].Class.Name,
+                         "FINDINGS")
+
+    def test_require_v1_message_names_the_right_replacement(self):
+        cases = {
+            "add_measurement_unit": (lambda b: b.add_measurement_unit("MU.1", "cm", "cm"),
+                                     "UnitsItemOID"),
+            "add_form_def": (lambda b: b.add_form_def(OID="F.1", Name="F", Repeating="No"),
+                             'Type="Form"'),
+        }
+        for name, (call, expected) in cases.items():
+            with self.subTest(method=name):
+                with self.assertRaises(RuntimeError) as raised:
+                    call(_v2_base())
+                self.assertIn(expected, str(raised.exception))
+                if name == "add_measurement_unit":
+                    self.assertNotIn("FormDef", str(raised.exception))
+
+
+class TestODMBuilderHardening(TestCase):
+    """Chained calls in any order, error paths and OID collisions."""
+
+    def setUp(self):
+        _v2_namespaces()
+
+    def test_out_of_order_calls_still_pass_verify_order(self):
+        for package in ("odm_1_3_2", "odm_2_0"):
+            with self.subTest(model=package):
+                extra = {"Type": "Form"} if package == "odm_2_0" else {}
+                b = (ODMBuilder(package)
+                     .set_file(FileOID="F", FileType="Snapshot",
+                               CreationDateTime="2024-01-01T00:00:00")
+                     .add_study(OID="S", study_name="S", study_description="D",
+                                protocol_name="P")
+                     .add_metadata_version(OID="M", Name="V")
+                     .add_code_list(OID="CL.1", Name="C", DataType="text")
+                     .add_item_def(OID="IT.A", Name="A", DataType="text")
+                     .add_item_group_def(OID="IG.A", Name="A", Repeating="No", **extra)
+                     .add_item_ref(ItemOID="IT.A", Mandatory="Yes"))
+                if package == "odm_2_0":
+                    b.add_standard("STD.1", "SDTMIG", "IG", "3.4", "Final")
+                odm = b.build()
+                self.assertEqual(odm.validate(collect_errors=True), [])
+                self.assertIs(odm.verify_order(), True)
+
+    def test_build_twice_gives_equal_documents(self):
+        b = _v2_full()
+        self.assertEqual(b.build().to_dict(), b.build().to_dict())
+
+    def test_scope_resets_with_a_new_metadata_version(self):
+        b = (_v2_base()
+             .add_item_group_def(OID="IG.A", Name="A", Repeating="No", Type="Form")
+             .add_item_ref(ItemOID="IT.A", Mandatory="Yes")
+             .add_metadata_version(OID="MDV.2", Name="V2"))
+        for call in (lambda: b.add_item_ref(ItemOID="IT.B", Mandatory="No"),
+                     lambda: b.with_where_clause_ref("WC.1"),
+                     lambda: b.with_origin("Collected")):
+            with self.assertRaises(RuntimeError):
+                call()
+        self.assertIsNone(b.current["item_ref"])
+
+    def test_item_refs_follow_the_latest_container(self):
+        odm = (_v2_base()
+               .add_item_group_def(OID="IG.A", Name="A", Repeating="No", Type="Form")
+               .add_item_ref(ItemOID="IT.A", Mandatory="Yes")
+               .add_value_list_def("VL.1")
+               .add_item_ref(ItemOID="IT.B", Mandatory="No")
+               .add_item_group_def(OID="IG.C", Name="C", Repeating="No", Type="Form")
+               .add_item_ref(ItemOID="IT.C", Mandatory="Yes")
+               .build())
+        mdv = odm.Study[0].MetaDataVersion[0]
+        self.assertEqual([r.ItemOID for r in mdv.ItemGroupDef[0].ItemRef], ["IT.A"])
+        self.assertEqual([r.ItemOID for r in mdv.ValueListDef[0].ItemRef], ["IT.B"])
+        self.assertEqual([r.ItemOID for r in mdv.ItemGroupDef[1].ItemRef], ["IT.C"])
+
+    def test_prebuilt_range_checks_and_source_items_are_accepted(self):
+        import odmlib.odm_2_0.model as M
+        check = M.RangeCheck(ItemOID="IT.A", Comparator="IN",
+                             CheckValue=[M.CheckValue(_content="X"), M.CheckValue(_content="Y")])
+        source = M.SourceItem(ItemOID="IT.A", Resource=[M.Resource(Type="ODM", Name="A")])
+        odm = (_v2_base()
+               .add_where_clause_def("WC.1", [check])
+               .add_item_group_def(OID="IG.A", Name="A", Repeating="No", Type="Form")
+               .with_origin("Derived", source_items=[source])
+               .build())
+        mdv = odm.Study[0].MetaDataVersion[0]
+        self.assertIs(mdv.WhereClauseDef[0].RangeCheck[0], check)
+        self.assertIs(mdv.ItemGroupDef[0].Origin[0].SourceItems.SourceItem[0], source)
+
+    def test_current_has_the_new_keys(self):
+        b = (_v2_base().add_value_list_def("VL.1")
+             .add_item_ref(ItemOID="IT.A", Mandatory="Yes"))
+        self.assertEqual(b.current["value_list_def"].OID, "VL.1")
+        self.assertEqual(b.current["item_ref"].ItemOID, "IT.A")
+
+    def test_duplicate_oids_are_left_to_validate(self):
+        """The builder does not check OIDs; verify_oids() on the result does."""
+        from odmlib import create_oid_checker
+        from odmlib.exceptions import OdmlibOIDError
+        odm = (_v2_base()
+               .add_item_def(OID="IT.A", Name="A", DataType="text")
+               .add_item_def(OID="IT.A", Name="A again", DataType="text")
+               .build())
+        errors = odm.validate(collect_errors=True, oid_checker=create_oid_checker("odm_2_0"))
+        self.assertEqual([type(e) for e in errors], [OdmlibOIDError])
+        self.assertIn("IT.A", str(errors[0]))
+
+    def test_dangling_references_are_left_to_validate(self):
+        from odmlib import create_oid_checker
+        odm = (_v2_base()
+               .add_item_group_def(OID="IG.A", Name="A", Repeating="No", Type="Form")
+               .add_item_ref(ItemOID="IT.MISSING", Mandatory="Yes")
+               .with_where_clause_ref("WC.MISSING")
+               .build())
+        errors = odm.validate(collect_errors=True, oid_checker=create_oid_checker("odm_2_0"))
+        self.assertEqual(sorted(e.attribute for e in errors), ["ItemOID", "WhereClauseOID"])

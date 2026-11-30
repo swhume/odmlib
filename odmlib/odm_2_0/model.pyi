@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Any, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from odmlib.odm_element import ODMElement
 
 AUXILIARY_NAMESPACES: dict[str, str]
@@ -342,11 +342,13 @@ class ItemRef(ODMElement):
 class SubClass(ODMElement):
     Name: Optional[str]
     ParentClass: Optional[str]
+    def parent_chain(self, klass: Class) -> List[Optional[str]]: ...
 
 
 class Class(ODMElement):
     Name: Optional[str]
     SubClass: List[SubClass]
+    def subclass_tree(self) -> Dict[Optional[str], Any]: ...
 
 
 class ItemGroupDef(ODMElement):

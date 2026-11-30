@@ -551,6 +551,87 @@ loads it.
   findings, pinned in `KNOWN_RULE_FINDINGS`. Every other vendored document and the P4
   hand-built document have no findings.
 
+### Added — the SubClass hierarchy, lossless and checkable (0.3.0 plan, P6.1)
+
+- **The model stays flat, as the XSD is.** `SubClass` is an empty element in both the
+  Define-XML 2.1 and ODM 2.0 XSDs. A multi-level hierarchy (BASIC DATA STRUCTURE →
+  TIME-TO-EVENT → MEDICAL DEVICE TIME-TO-EVENT) is flat SubClasses linked by
+  `ParentClass`.
+- **Helpers on both models:**
+  - `Class.subclass_tree()` returns the hierarchy as nested dicts of names;
+  - `SubClass.parent_chain(klass)` returns `[subclass, parent, ..., Class]`.
+
+  Both raise `OdmlibValidationError` for a duplicate SubClass name, a `ParentClass` that
+  names neither the Class nor a SubClass, or a cycle. They live in the new
+  `odmlib.subclass_hierarchy`.
+- **Define-XML 2.1 business rules**, on the P5 engine
+  (`create_rule_checker("define_2_1")`):
+  - DEF21-SC01: `ParentClass` names the Class or another of its SubClasses;
+  - DEF21-SC02: the links contain no cycle.
+
+  ODM20-SC01/02 now share their cycle check with the helpers.
+- **Define-XML 2.1 value sets** for `Class.Name`, `SubClass.Name` and
+  `SubClass.ParentClass`, from the XSD's `ItemGroupClass`, `ItemGroupSubClass` and
+  `ItemGroupClassSubClass`. They are open: the CT terms are documented, and a newer term
+  is not rejected on load. These three were plain strings. The inert `define_2_1`
+  `ItemGroupDef.Class` key, which described the Define-XML 2.0 attribute, is gone.
+- **`DefineFlattener` writes a `subclasses` extension dataset** (ItemGroupOID,
+  OrderNumber, Name, ParentClass), so `flatten_all()` returns **14** datasets (was 13).
+  `DefineBuilder` rebuilds every SubClass from it, with `ParentClass` and in order. Before,
+  only the first SubClass's Name survived, as the `SubClassName` column, which is kept.
+  Without the dataset, `DefineBuilder` behaves as before. A `subclasses` row for an
+  ItemGroupDef with no `ClassName` raises `OdmlibValidationError`.
+- **Tests:** `tests/test_subclass_hierarchy.py` covers 2- and 3-level hierarchies through
+  XML, JSON and flatten/build round trips, all XSD-valid, plus each rule, the helpers and
+  the value sets. The `test_itemGroupDef_define21.py` fixture no longer uses
+  "SUBFINDINGS", which is not a CT term.
+
+### Added — CDASHIG in ODM 2.0 `Standard/@Name` (0.3.0 plan, P6.2)
+
+- `Standard(Name="CDASHIG")` builds, loads and round-trips. It was added to odmlib's value
+  set only (decision D2). The bundled XSD stays the official one and its `StandardName`
+  enumeration is closed, so `ODMSchemaValidator` still rejects the document. This is
+  odmlib's one deliberate departure from the ODM 2.0 XSD. It is allowlisted in the
+  alignment guard, and recorded in the `Standard` docstring and `ODM20_SPEC_ISSUES.md`.
+  `tests/test_odm_2_0_cdashig.py` pins both sides.
+
+### Added — ODMBuilder for ODM 2.0 metadata, and builder fixes (0.3.0 plan, P6.3)
+
+- **New methods, for `odm_2_0` only** (decision D8). Under ODM 1.3.2 or Define-XML they
+  raise `RuntimeError`.
+  - `add_standard`, `add_comment_def`, `add_leaf`, `add_where_clause_def`,
+    `add_value_list_def`, `add_nested_item_group_ref`;
+  - `with_document_ref` (with optional PDF page references), `with_value_list_ref`,
+    `with_where_clause_ref`, `with_coding`, `with_origin` (on an ItemRef or ItemGroupDef:
+    ODM 2.0 has no `ItemDef/Origin`), `with_prompt`, `with_definition` and
+    `with_completion_instructions`.
+
+  `add_item_ref` now appends to the most recent ItemGroupDef **or ValueListDef**.
+  `current` gains `value_list_def` and `item_ref`.
+- **Fixes:**
+  - Under `odm_2_0`, `add_code_list` raised `AttributeError` for an item with no
+    `Decode`, because ODM 2.0 has no EnumeratedItem. Such an item is now a CodeListItem
+    with no Decode. Items also accept `"Coding"`.
+  - `attach_to_current` now tries the most recently added element first. It used a fixed
+    order, so after `add_study_event_def()` then `add_item_group_def()` an element both
+    accept went to the StudyEventDef.
+  - The ODM 1.3.2-only methods' error under `odm_2_0` named FormDef whatever the method
+    was. It now names the right replacement, e.g. `ItemRef/@UnitsItemOID` for
+    `add_measurement_unit`.
+  - **`build()` puts every element's children in model order.** Calling, say,
+    `add_item_def()` before `add_item_group_def()` gave a document whose `validate()`
+    reported `OdmlibElementOrderError` (ODM 1.3.2 and 2.0).
+- **Not changed:** the builder still does not check OIDs. Duplicate and dangling
+  references are reported by `validate(oid_checker=...)`; tests pin this.
+- **Docs and skill:**
+  - a new guide, `docs/source/guides/builder.rst`, covers both models;
+  - `creating_documents.rst` showed builder methods that do not exist;
+  - a ninth skill example, `examples/build_odm_v2.py`, builds an ODM 2.0 CRF and
+    validates it (order, OIDs, business rules, XSD).
+- **Tests:** `tests/test_builder.py` adds an XSD-valid ODM 2.0 document that uses every
+  new method and passes the OID and rule checks, plus the model guards, prerequisite
+  errors, the fixes, calls in any order, scope resets and OID collisions.
+
 ## [0.2.1] - 2026-08-27
 
 ### Added — Claude Code skill

@@ -2,6 +2,7 @@ import odmlib.odm_1_3_2.model as ODM
 import odmlib.odm_element as OE
 import odmlib.typed as T
 import odmlib.ns_registry as NS
+import odmlib.subclass_hierarchy as SH
 
 
 #: Namespace prefixes this model uses besides its default ``odm`` namespace.
@@ -204,18 +205,41 @@ class leaf(OE.ODMElement):
 class SubClass(OE.ODMElement):
     """Defines a subclass within a dataset class hierarchy.
 
-    Child element of Class, used to specify a sub-level classification
-    for an ItemGroupDef (e.g., SDTM class "Events" > "Adverse Events").
+    Child element of Class. ``def:SubClass`` is an empty element: the hierarchy
+    is flat, and a nested or multi-level SubClass names its parent in
+    ``ParentClass`` (see :mod:`odmlib.subclass_hierarchy`).
+
+    .. versionchanged:: 0.3.0
+       ``Name`` and ``ParentClass`` are value-set checked against the XSD's
+       ``ItemGroupSubClass`` and ``ItemGroupClassSubClass`` terms. The value sets
+       are *open*: the listed CT terms are documentation, and a newer CT term is
+       not rejected on load. The XSD remains the backstop. Added
+       :meth:`parent_chain`.
 
     Attributes:
-        Name (str, required): The subclass name.
-        ParentClass (str): Optional name of the parent class if this
-            subclass is nested more than one level deep.
+        Name (str, required): The subclass name, e.g. "TIME-TO-EVENT".
+        ParentClass (str): The Class or SubClass this one sits beneath, for a
+            SubClass nested more than one level deep.
     """
 
     namespace = "def"
-    Name = T.Name(required=True)
-    ParentClass = T.String()
+    Name = T.ValueSetString(required=True)
+    ParentClass = T.ValueSetString()
+
+    def parent_chain(self, klass):
+        """The names from this SubClass up to *klass*: ``[self, parent, ..., Class]``.
+
+        Args:
+            klass: The Class that contains this SubClass (a SubClass holds no
+                reference to its parent element).
+
+        Raises:
+            OdmlibValidationError: This SubClass is not in *klass*, or the
+                hierarchy is inconsistent.
+
+        .. versionadded:: 0.3.0
+        """
+        return SH.parent_chain(self, klass)
 
 
 class Class(OE.ODMElement):
@@ -225,6 +249,10 @@ class Class(OE.ODMElement):
     "EVENTS", "INTERVENTIONS") for a Define-XML 2.1 ItemGroupDef,
     and may include one or more SubClass child elements.
 
+    .. versionchanged:: 0.3.0
+       ``Name`` is value-set checked against the XSD's ``ItemGroupClass`` terms
+       (an open value set, as for :class:`SubClass`). Added :meth:`subclass_tree`.
+
     Attributes:
         Name (str, required): The class name (e.g., "FINDINGS").
         SubClass (list): Optional SubClass child elements providing
@@ -232,8 +260,21 @@ class Class(OE.ODMElement):
     """
 
     namespace = "def"
-    Name = T.Name(required=True)
+    Name = T.ValueSetString(required=True)
     SubClass = T.ODMListObject(element_class=SubClass, namespace="def")
+
+    def subclass_tree(self):
+        """The SubClass hierarchy as nested dicts of names, built from ``ParentClass``.
+
+        ``{"BASIC DATA STRUCTURE": {"TIME-TO-EVENT": {"MEDICAL DEVICE TIME-TO-EVENT": {}}}}``
+
+        Raises:
+            OdmlibValidationError: Two SubClasses share a name, a ``ParentClass``
+                names neither the Class nor a SubClass, or the links form a cycle.
+
+        .. versionadded:: 0.3.0
+        """
+        return SH.subclass_tree(self)
 
 
 class ItemGroupDef(ODM.ItemGroupDef):

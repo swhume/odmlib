@@ -509,7 +509,14 @@ VALUESET_MISSING_KEYS: set[str] = set()
 #: Attributes whose value set does not match what the XSD type permits --
 #: missing, wrong values, or a closed list where the XSD is an extensible union
 #: or a pattern. Only *modelled* classes are compared.
-VALUESET_VALUE_FINDINGS: set[str] = set()
+VALUESET_VALUE_FINDINGS: set[str] = {
+    # A documented waiver (0.3.0 plan, D2): CDASHIG is in odmlib's Standard.Name but
+    # not in the XSD's closed StandardName enumeration (odm-v2 discrepancies.md D080).
+    # The spec types Name as text and points at the extensible CT codelist, and CDASH
+    # CRFs need it. The bundled XSD stays the official one, so ODMSchemaValidator still
+    # rejects CDASHIG; tests/test_odm_2_0_cdashig.py pins both sides.
+    "valueset-values:Standard.Name",
+}
 
 
 # ---------------------------------------------------------------------------

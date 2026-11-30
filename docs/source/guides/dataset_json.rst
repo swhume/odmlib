@@ -108,7 +108,7 @@ for analysis or round-tripping:
     odm = loader.root()
 
     flattener = DefineFlattener(odm)
-    datasets = flattener.flatten_all()  # dict of 11 metadata tables
+    datasets = flattener.flatten_all()  # dict of 14 metadata tables
 
     # Write all to individual JSON files
     flattener.write_all('/output/dir')
@@ -117,7 +117,7 @@ for analysis or round-tripping:
     variables = datasets['variables']
     print(f"Total variables: {variables.records}")
 
-The flattener produces 11 metadata tables:
+The flattener produces 11 core metadata tables:
 
 - **study** — Study-level metadata (1 row)
 - **standards** — Standard references
@@ -130,6 +130,17 @@ The flattener produces 11 metadata tables:
 - **documents** — External document references
 - **codelists** — CodeList definitions
 - **codelist_terms** — Individual coded values
+
+and 3 extension tables, which let ``DefineBuilder`` rebuild what the core tables
+cannot carry. ``DefineBuilder.read_all()`` skips any that are missing, and the
+builder then behaves as it did before they existed:
+
+- **aliases** — every ``Alias``, keyed by its owning element
+- **origins** — every ``def:Origin`` of every ItemDef, with its Description and
+  ``DocumentRef`` leaf IDs
+- **subclasses** — every ``def:SubClass`` of every ItemGroupDef, in order, with its
+  ``ParentClass``, so a multi-level SubClass hierarchy survives (0.3.0). The
+  ``SubClassName`` column of the datasets table still holds the first SubClass's name.
 
 Pandas Integration
 -------------------

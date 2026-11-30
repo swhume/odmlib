@@ -124,18 +124,25 @@ See `examples/read_modify_write.py` (facade) and `examples/load_with_loader.py` 
   generating a new document, especially when the structure is regular. Add CodeLists inline
   with `add_code_list(OID, Name, DataType, items=[...])` — `{"CodedValue": "M", "Decode":
   "Male"}` makes a CodeListItem, `{"CodedValue": "SYSBP"}` (no Decode) makes an
-  EnumeratedItem. For elements with no dedicated `add_*`/`with_*` method (Include,
+  EnumeratedItem (in ODM 2.0, which has none, a CodeListItem with no Decode). From 0.3.0
+  the builder also covers ODM 2.0 metadata — `add_standard`, `add_comment_def`, `add_leaf`,
+  `with_document_ref`, `add_where_clause_def`, `add_value_list_def`, `with_value_list_ref`,
+  `with_where_clause_ref`, `with_origin` (on ItemRef/ItemGroupDef), `with_coding`,
+  `with_prompt`, `add_nested_item_group_ref`, … — for `odm_2_0` only; see
+  `examples/build_odm_v2.py`. For elements with no dedicated `add_*`/`with_*` method (Include,
   ArchiveLayout, ExternalCodeList, element-level Description/Alias, …), use the escape hatch:
   `builder.attach(parent, element)` or `attach_to_current(element)`, reaching the active
   parents via `builder.current["mdv" | "item_def" | "form_def" | "study_event_def"]`. The
   builder targets ODM (1.3.2 and 2.0); build Define-XML with direct model construction.
+  `build()` puts children in model order (0.3.0), so call order does not matter.
 - **Direct model construction** — instantiate model classes (`ODM.ODM(...)`,
   `ODM.Study(OID=...)`, …) and assign/append children yourself. Use when you need full
   control, are building Define-XML or an unusual structure, or are creating a proprietary
   extension. You own element order here — serialization emits children in model order, but
   call `verify_order()` / `reorder_object()` if you build via `to_dict`/`to_json` paths.
 
-See `examples/create_odm.py` (both styles) and `examples/define_roundtrip.py`.
+See `examples/create_odm.py` (both styles), `examples/build_odm_v2.py` (ODM 2.0
+builder) and `examples/define_roundtrip.py`.
 
 **Converting and Dataset-JSON**
 
@@ -492,7 +499,8 @@ Some write nothing at all: `report_oid_integrity.py` only prints, and
 Copy an example out or run it from a writable directory; nothing is written beside the
 script. Read them for working idioms;
 run them to confirm behavior in the current environment. They cover: creating ODM (builder
-+ raw, with a CodeList and bundled-schema XSD check), read-modify-write via the facade, the
++ raw, with a CodeList and bundled-schema XSD check), building ODM 2.0 CRF metadata with the
+builder's 0.3.0 methods (`build_odm_v2.py`), read-modify-write via the facade, the
 explicit loader (including `to_xml_string()` round-tripping, its byte relationship to
 `write_xml()`, and the `ET.tostring(obj.to_xml())` anti-pattern), validation (a caught
 dangling OID reference, and a demonstration that

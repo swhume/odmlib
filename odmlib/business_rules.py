@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
 import odmlib.odm_element as OE
+import odmlib.subclass_hierarchy as SH
 from odmlib.exceptions import (
     OdmlibBusinessRuleError,
     OdmlibBusinessRuleWarning,
@@ -352,7 +353,7 @@ def create_rule_checker(model_package: str, **kwargs: Any) -> BusinessRuleChecke
     except ModuleNotFoundError as ex:
         raise OdmlibTypeError(
             f"odmlib has no business rules for model package {model_package!r}",
-            hint="Rule sets exist for: odm_2_0",
+            hint="Rule sets exist for: odm_2_0, define_2_1",
         ) from ex
     return BusinessRuleChecker(module.RULES, **kwargs)
 
@@ -378,25 +379,8 @@ def check_subclass_parent(subclass: Any, ctx: RuleContext) -> Iterator[str]:
 
 def check_subclass_cycles(klass: Any, ctx: RuleContext) -> Iterator[str]:
     """The ``ParentClass`` links among a Class's SubClasses contain no cycle."""
-    parents: Dict[Any, Any] = {}
-    for sub in klass.__dict__.get("SubClass") or ():
-        name = sub.__dict__.get("Name")
-        if name is not None:
-            parents.setdefault(name, sub.__dict__.get("ParentClass"))
-    reported: set = set()
-    for start in parents:
-        chain: List[Any] = []
-        node = start
-        while node in parents and node not in chain:
-            chain.append(node)
-            node = parents[node]
-        if node in chain:
-            cycle = chain[chain.index(node):]
-            key = frozenset(cycle)
-            if key not in reported:
-                reported.add(key)
-                yield ("SubClass ParentClass links form a cycle: "
-                       + " -> ".join(repr(n) for n in cycle + [node]))
+    for cycle in SH.find_cycles(klass):
+        yield "SubClass ParentClass links form a cycle: " + " -> ".join(repr(n) for n in cycle)
 
 
 # ---------------------------------------------------------------------------

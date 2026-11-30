@@ -27,9 +27,9 @@ EXAMPLES_DIR = os.path.join(REPO_ROOT, ".claude", "skills", "odmlib", "examples"
 NO_EXAMPLES = not os.path.isdir(EXAMPLES_DIR)
 SKIP_REASON = f"skill examples not present at {EXAMPLES_DIR}"
 
-# The eight that exist today.  A lower bound, so an empty or broken glob cannot
-# pass silently -- but adding a ninth example needs no change here.
-MINIMUM_EXAMPLE_COUNT = 8
+# The nine that exist today.  A lower bound, so an empty or broken glob cannot
+# pass silently -- but adding a tenth example needs no change here.
+MINIMUM_EXAMPLE_COUNT = 9
 
 # Generous: the whole set runs in a few seconds, so this only trips on a hang.
 PER_EXAMPLE_TIMEOUT = 120

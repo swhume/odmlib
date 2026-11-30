@@ -682,6 +682,15 @@ loads it.
   OID checker and the business rules, with no findings or skips. Building it found no
   model defects.
 
+### Added — Compressed Dataset-JSON (DSJC)
+
+- `DatasetJSON.write_dsjc(filename, compresslevel=9)` writes a dataset as compressed
+  Dataset-NDJSON (`.dsjc`), and `DatasetJSON.read_dsjc(filename)` reads one back
+  (PR #48). Like `read_ndjson()`, `read_dsjc()` raises `OdmlibParsingError` for an empty
+  file or a malformed line, and the message names the line. A file that is not valid
+  compressed data or not UTF-8 also raises `OdmlibParsingError`, with the original error
+  chained as `__cause__`.
+
 ## [0.2.1] - 2026-08-27
 
 ### Added — Claude Code skill

@@ -557,8 +557,9 @@ class TestDatasetJSON(unittest.TestCase):
         try:
             with gzip.open(tmpfile, "wt", encoding="utf-8"):
                 pass
-            with self.assertRaises(ValueError):
+            with self.assertRaises(OdmlibParsingError) as ctx:
                 DatasetJSON.read_dsjc(tmpfile)
+            self.assertIn("Empty DSJC file", str(ctx.exception))
         finally:
             os.unlink(tmpfile)
 
@@ -568,8 +569,41 @@ class TestDatasetJSON(unittest.TestCase):
             f.write("not a gzip file")
             tmpfile = f.name
         try:
-            with self.assertRaises(gzip.BadGzipFile):
+            with self.assertRaises(OdmlibParsingError) as ctx:
                 DatasetJSON.read_dsjc(tmpfile)
+            self.assertIsInstance(ctx.exception.__cause__, gzip.BadGzipFile)
+        finally:
+            os.unlink(tmpfile)
+
+    def test_read_dsjc_truncated_file(self):
+        dsj = self._make_full()
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            dsj.write_dsjc(tmpfile)
+            with open(tmpfile, "rb") as raw:
+                data = raw.read()
+            with open(tmpfile, "wb") as raw:
+                raw.write(data[:len(data) // 2])
+            with self.assertRaises(OdmlibParsingError):
+                DatasetJSON.read_dsjc(tmpfile)
+        finally:
+            os.unlink(tmpfile)
+
+    def test_read_dsjc_malformed_row_names_the_line(self):
+        dsj = self._make_full()
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            dsj.write_dsjc(tmpfile)
+            with gzip.open(tmpfile, "rt", encoding="utf-8") as f:
+                lines = f.readlines()
+            lines.append("[1, 2,\n")
+            with gzip.open(tmpfile, "wt", encoding="utf-8") as f:
+                f.writelines(lines)
+            with self.assertRaises(OdmlibParsingError) as ctx:
+                DatasetJSON.read_dsjc(tmpfile)
+            self.assertIn(f"line {len(lines)}", str(ctx.exception))
         finally:
             os.unlink(tmpfile)
 

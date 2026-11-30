@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import zlib
 from typing import Any, Optional, List
 
 import odmlib.odm_element as OE
@@ -479,13 +480,26 @@ class DatasetJSON(DatasetJSONElement):
 
         Returns:
             DatasetJSON: Constructed instance.
+
+        Raises:
+            OdmlibParsingError: If the file is not valid compressed data, is
+                not UTF-8, is empty, or any non-blank line is not well-formed
+                JSON (the message names the line).
         """
-        with gzip.open(filename, "rt", encoding="utf-8") as f:
-            lines = f.readlines()
+        try:
+            with gzip.open(filename, "rt", encoding="utf-8") as f:
+                lines = f.readlines()
+        except (gzip.BadGzipFile, EOFError, zlib.error, UnicodeDecodeError) as ex:
+            raise OdmlibParsingError(
+                f"Invalid DSJC file: {filename}: {ex}",
+                hint="A DSJC file is compressed Dataset-NDJSON") from ex
         if not lines:
-            raise ValueError("Empty DSJC file")
-        metadata = json.loads(lines[0])
-        rows = [json.loads(line) for line in lines[1:] if line.strip()]
+            raise OdmlibParsingError(
+                f"Empty DSJC file: {filename}",
+                hint="Line 1 must hold the dataset metadata as a JSON object")
+        metadata = _loads(lines[0], f"{filename}, line 1")
+        rows = [_loads(line, f"{filename}, line {number}")
+                for number, line in enumerate(lines[1:], start=2) if line.strip()]
         if rows:
             metadata["rows"] = rows
             if "records" not in metadata:

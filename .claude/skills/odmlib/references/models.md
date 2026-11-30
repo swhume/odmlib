@@ -11,7 +11,7 @@ that cause the most trouble.
 | You are working with… | Use package | Load with |
 |---|---|---|
 | An ODM 1.3.2 study/CRF metadata or clinical data file | `odm_1_3_2` | `open_odm` / `XMLODMLoader` |
-| An ODM 2.0 (draft) file | `odm_2_0` | `open_odm(model_package="odm_2_0")` / `XMLODMLoader` |
+| An ODM 2.0 file | `odm_2_0` | `open_odm(model_package="odm_2_0")` / `XMLODMLoader` |
 | A Define-XML 2.1 data definition (`define.xml`) | `define_2_1` | `open_define` / `XMLDefineLoader(model_package="define_2_1")` |
 | A Dataset-JSON 1.1 dataset | `dataset_json_1_1` | `DatasetJSON` model / JSON loader |
 | Analysis Results Metadata (ARM 1.0) | `arm_1_0` | `XMLArmLoader` |
@@ -53,36 +53,84 @@ Common metadata classes: `ODM`, `Study`, `GlobalVariables`, `BasicDefinitions`,
 `FormDef`, `FormRef`, `ItemGroupDef`, `ItemGroupRef`, `ItemDef`, `ItemRef`, `CodeList`,
 `CodeListItem`, `EnumeratedItem`, `Decode`, `MethodDef`, `ConditionDef`, `RangeCheck`,
 `Alias`, `Description`, `Question`, `TranslatedText`, `CodeListRef`, `MeasurementUnitRef`.
-Clinical-data classes (`ClinicalData`, `SubjectData`, `ItemData`, …) also exist; the
-metadata side is the best-tested.
+Clinical-data classes (`ClinicalData`, `SubjectData`, `StudyEventData`, `FormData`,
+`ItemGroupData`, `ItemData`, …) also exist; the metadata side is the best-tested.
 
 Note (documented library limitation): the packaged ODM 1.3.2 model does not include
 `ItemData[Type]` or `ds:Signature`.
 
-## ODM 2.0 draft (`odm_2_0`) — structurally different
+## ODM 2.0 (`odm_2_0`) — structurally different
 
-ODM 2.0 is a draft and differs from 1.3.2 in ways that break naive code reuse:
+The ODM v2.0 standard is final, and odmlib models the whole XSD: metadata, study design,
+AdminData, ClinicalData, ReferenceData and Association (149 elements, 149 classes). odmlib
+still marks its 2.0 model draft, and the spec's JSON representation is draft. 2.0 differs
+from 1.3.2 in ways that break naive code reuse:
 
 - **No `GlobalVariables`.** `StudyName` and `ProtocolName` are scalar attributes on
   `Study`, and the study description is an object-valued `Description` element.
-- **No `FormDef`/`FormRef`** in the same shape — study structure is modeled via
-  `StudyStructure`, `Epoch`, `Arm`, `WorkflowRef`, etc.
-- Adds elements like `StudyStructure`, `Arm`, `Epoch`, `Include`, `Coding`, `Definition`,
-  `Prompt`, `CRFCompletionInstructions`, `ImplementationNotes`, `SourceItems`.
-- **Interleaved children (0.3.0+).** `ItemGroupDef`'s `ItemGroupRef`/`ItemRef`,
-  `StudyEventGroupDef`'s `StudyEventGroupRef`/`StudyEventRef` and `WorkflowDef`'s
-  `Transition`/`Branching` may alternate. The per-type lists still work, but they share one
-  order: a loaded document keeps its order, and appending to either list adds at the end.
-  Read the combined order with `igd.children("ItemRef", "ItemGroupRef")` — don't
-  concatenate the two lists, which loses it. On 0.2.x every group ref was written first.
-- **XHTML text (0.3.0+).** `TranslatedText.div` holds an `xhtml:div` child as a markup
-  string (`'<div xmlns="http://www.w3.org/1999/xhtml"><p>…</p></div>'`); plain text stays in
-  `_content`, which may also be empty.
+- **No `FormDef`/`FormRef`.** A form is an `ItemGroupDef` with `Type="Form"`, referenced
+  from `StudyEventDef` by `ItemGroupRef`. A form holds its sections the same way: an
+  `ItemGroupDef` (`Type="Section"`) referenced by an `ItemGroupRef` inside the form's
+  `ItemGroupDef`.
+- **No `BasicDefinitions`/`MeasurementUnit`.** Point `ItemRef/@UnitsItemOID` at the item
+  that holds the unit. `Origin` sits on `ItemRef` and `ItemGroupDef`, not on `ItemDef`.
+- **The protocol and study design are elements:** `Protocol` (`StudySummary`,
+  `StudyStructure` with `Arm`/`Epoch`, `TrialPhase`, `StudyTimings`, objectives, endpoints,
+  estimands, inclusion/exclusion criteria), `StudyEventGroupDef`, and `WorkflowDef`.
+- Adds elements like `Include`, `Standards`, `Coding`, `Definition`, `Prompt`,
+  `CRFCompletionInstructions`, `ImplementationNotes`, `CDISCNotes`, `SourceItems`,
+  `CommentDef`, `Leaf`, `ValueListDef`, `WhereClauseDef`.
+- **Interleaved children.** `ItemGroupDef`'s `ItemGroupRef`/`ItemRef`,
+  `StudyEventGroupDef`'s `StudyEventGroupRef`/`StudyEventRef`, `WorkflowDef`'s
+  `Transition`/`Branching` and `ItemGroupData`'s nested `ItemGroupData`/`ItemData` may
+  alternate. The per-type lists still work, but they share one order: a loaded document
+  keeps its order, and appending to either list adds at the end. Read the combined order
+  with `igd.children("ItemRef", "ItemGroupRef")` — don't concatenate the two lists, which
+  loses it. ODM 2.0 JSON keeps one array per type, so a JSON round trip does not carry the
+  interleaving; set `OrderNumber` on the refs if the order matters.
+- **XHTML text.** `TranslatedText.div` holds an `xhtml:div` child as a markup string
+  (`'<div xmlns="http://www.w3.org/1999/xhtml"><p>…</p></div>'`); plain text stays in
+  `_content`, which may also be empty. `TranslatedText/@Type` is `text/plain`, or
+  `application/xhtml+xml` for text with a `div`.
 
-The `ODMBuilder` constructs the correct shape for whichever package you pass, so prefer the
-builder when generating ODM 2.0. If you construct raw objects, do not copy a 1.3.2 study
-skeleton — build the 2.0 shape. Because 2.0 is a draft, expect it to evolve; confirm
-element availability by introspecting `odmlib.odm_2_0.model`.
+### Clinical data, reference data and associations
+
+| Element | Holds |
+|---|---|
+| `ClinicalData` (`StudyOID`, `MetaDataVersionOID`) | `SubjectData*`, `ItemGroupData*`, then `AuditRecord`, `Signature`, `Annotation*`, `Query*` |
+| `SubjectData` (`SubjectKey`) | `InvestigatorRef`, `SiteRef`, `StudyEventData*`, then the audit children |
+| `StudyEventData` (`StudyEventOID`, `StudyEventRepeatKey`) | `ItemGroupData*` directly — **there is no `FormData`** |
+| `ItemGroupData` (`ItemGroupOID`, `ItemGroupRepeatKey`, `ItemGroupDataSeq`) | nested `ItemGroupData*` and `ItemData*`, interleaved |
+| `ItemData` (`ItemOID`, `IsNull`) | `Value*` children (`SeqNum`, text) — **no `ItemData/@Value`** |
+| `ReferenceData` | `ItemGroupData*` for reference data, e.g. lab ranges |
+| `Association` | exactly two `KeySet`s and an `Annotation` |
+
+Every level ends with `AuditRecord`, `Signature`, `Annotation*` and `Query*` (no
+`AuditRecords`/`Signatures`/`Annotations` containers, unlike 1.3.2). `ClinicalData`,
+`SubjectData`, `StudyEventData` and `ItemGroupData` iterate one level down (`for subject in
+clinical_data`) and are always truthy. Load one with `loader.ClinicalData(idx=0)` or
+`loader.ReferenceData(idx=0)`. `odmlib.dataframe.clinical_data_to_dataframe(clinical_data,
+item_group_oid)` (needs pandas) gives one row per `ItemGroupData` of that ItemGroupDef,
+nested ones included; several `Value`s give a list, `IsNull="Yes"` gives `None`.
+
+For a data-only file (its metadata in another file), check OIDs with
+`create_oid_checker("odm_2_0", extra_skip_attrs=oid_generator_config.ODM_20_DATA_ONLY_SKIP_ATTRS)`,
+and give the business-rule checker the metadata: `create_rule_checker("odm_2_0",
+metadata=metadata_odm)`.
+
+### Where the spec and the XSD disagree
+
+odmlib follows the XSD. A value the spec prose allows but the XSD does not, such as
+`ODM/@FileType="Query"`, is rejected on a strict load. The odm-v2 skill's
+`reference/discrepancies.md` lists every such conflict; spec rules the XSD cannot express
+are available as opt-in business rules (`validation.md`). The one deliberate departure:
+odmlib accepts `Standard/@Name="CDASHIG"`, which the XSD's closed enumeration rejects, so
+`ODMSchemaValidator` fails a document that uses it.
+
+The `ODMBuilder` constructs the correct metadata shape for whichever package you pass, and
+has ODM 2.0 methods for standards, comments, documents, value-level metadata, origins and
+coding (`examples/build_odm_v2.py`). If you construct raw objects, do not copy a 1.3.2 study
+skeleton — build the 2.0 shape.
 
 ## Define-XML 2.1 (`define_2_1`) — an ODM extension
 
@@ -108,6 +156,29 @@ attributes), `ValueListDef`, `ValueListRef`, `WhereClauseDef`, `WhereClauseRef`,
 `DocumentRef`, `PDFPageRef`, `AnnotatedCRF`, `SupplementalDoc`, `Standards`/`Standard`,
 `Class`/`SubClass`. The URI bound to the `def:` prefix is
 `http://www.cdisc.org/ns/def/v2.1`.
+
+### The SubClass hierarchy (Define-XML 2.1 and ODM 2.0)
+
+`SubClass` is an **empty** element in both XSDs, so a multi-level class hierarchy is never
+nested. Each `SubClass` names its parent in `ParentClass`; one without `ParentClass` sits
+directly under the `Class`:
+
+```python
+klass = DEF.Class(Name="BASIC DATA STRUCTURE", SubClass=[
+    DEF.SubClass(Name="TIME-TO-EVENT"),
+    DEF.SubClass(Name="MEDICAL DEVICE TIME-TO-EVENT", ParentClass="TIME-TO-EVENT")])
+klass.subclass_tree()
+# {"BASIC DATA STRUCTURE": {"TIME-TO-EVENT": {"MEDICAL DEVICE TIME-TO-EVENT": {}}}}
+klass.SubClass[1].parent_chain(klass)    # the Class is passed in: no back reference
+# ["MEDICAL DEVICE TIME-TO-EVENT", "TIME-TO-EVENT", "BASIC DATA STRUCTURE"]
+```
+
+Both helpers raise `OdmlibValidationError` for a duplicate SubClass name, a `ParentClass`
+that names neither the Class nor a SubClass, or a cycle; the business rules
+`DEF21-SC01/SC02` and `ODM20-SC01/SC02` report the same problems without raising. In
+Define-XML 2.1 the `Class`/`SubClass` names are *open* value sets: the CT terms are listed,
+and a newer term still loads. `DefineFlattener` keeps every SubClass in its `subclasses`
+dataset, so the hierarchy survives a flatten/build round trip.
 
 **A Define-XML document's *default* (unprefixed) namespace is the ODM one**, not the Define one
 — the root element is `ODM`, and `def:` is an additional prefix layered on top:

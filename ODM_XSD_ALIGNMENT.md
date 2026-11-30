@@ -23,6 +23,28 @@ tests passing.
 against the bundled ODM 2.0 XSD, the remaining approximations are deliberate and written
 down, and a test makes new drift impossible to introduce silently.
 
+## Status at 0.3.0 (closure)
+
+The intended outcome is met, and for more than the metadata layer this plan scoped:
+
+- **All 149 ODM 2.0 elements are modelled** (149 classes), ClinicalData, ReferenceData and
+  Association included (0.3.0 plan, P4). `tests/test_odm_2_0_xsd_alignment.py` compares
+  model and XSD on every run; all of its allowlists are empty except one documented
+  waiver, `valueset-values:Standard.Name` (CDASHIG, decision D2).
+- **The classes work together.** `tests/test_odm_2_0_all_elements.py` builds one document
+  that uses all 149, and checks that it validates against the bundled XSD, round-trips
+  through XML (byte for byte) and JSON, and passes the OID checker and the business rules
+  (acceptance gate 2).
+- **The waivers below are now checkable.** The `xs:choice` and exact-count constructs are
+  still not expressible in descriptors, but the opt-in business rules check them
+  (`ODM20-X01`, `ODM20-X02`). The repeating groups and `xhtml:div` are resolved.
+- **The core defects listed at the end are fixed**, except reference detection by string
+  sniffing, which is deferred to v0.4.0.
+- The eight ODM 1.3.2 carry-over classes (`ArchiveLayout`, `DisplayName`, `Email`,
+  `ExceptionEvent`, `Fax`, `Pager`, `Phone`, `Picture`) were removed, not kept.
+
+The sections below are the plan as written, with *Resolved* notes added in place.
+
 ## Scope decisions
 
 | Decision | Choice |
@@ -205,6 +227,12 @@ does instead, and that XSD validation is the backstop — the pattern already us
 1. **`xs:choice`** — `FormalExpression`'s `Code | ExternalCodeLib`. Both optional; "exactly
    one" is left to `ODMSchemaValidator`. `odm_2_0` has no `rules/` package, so there is no
    Cerberus schema to enforce it in.
+   *Resolved in 0.3.0 (plan P5), as far as it can be:* still not expressible in the
+   descriptors, but the opt-in business rule `ODM20-X01`
+   (`odmlib/odm_2_0/rules/business_rules.py`) checks "exactly one", and `ODM20-X02` checks
+   `Association`'s exactly two `KeySet`s. `RangeCheck` has the same kind of choice
+   (`CheckValue+` | `MethodSignature?, FormalExpression+`) with no rule yet; only the XSD
+   catches it.
 2. **Repeating groups** — `StudyEventGroupDef`'s `(StudyEventGroupRef?, StudyEventRef?)+`
    modelled as two parallel lists; cannot reproduce an interleaved ordering.
    *Resolved in 0.3.0:* `odmlib/interleave.py` keeps the members of a repeating group in
@@ -259,10 +287,19 @@ does instead, and that XSD validation is the backstop — the pattern already us
    (unparseable output, no warning) and loading raises a bare `SyntaxError` from
    ElementTree, outside the `OdmlibError` hierarchy.
 
+   *Resolved in 0.3.0 (fix O8), by the raw-subtree route, without the prefix problem:*
+   `TranslatedText.div` is a `T.XHTMLDiv` descriptor (`odmlib/xhtml.py`). It holds the
+   `div`, and any text after it, as one markup string that declares its own XHTML
+   namespace, so no `xhtml` prefix is registered and `NamespaceRegistry` state is not
+   load-bearing. `ODMMeta` lists such descriptors in `_markup`: stored like attributes,
+   written as a child after `_content`. Text before the `div` stays in `_content`. The
+   XHTML elements inside the `div` remain unmodelled, as decided.
+
 Also record the eight model classes with no ODM 2.0 XSD element — `ArchiveLayout`,
 `DisplayName`, `Email`, `ExceptionEvent`, `Fax`, `Pager`, `Phone`, `Picture` — as ODM
 1.3.2 carry-over. `DisplayName` goes in Phase 1; decide per class whether the rest are
 removed or kept as unreachable, and write the decision down either way.
+*Decided:* all eight were removed; the model has exactly one class per XSD element.
 
 ---
 
@@ -394,6 +431,9 @@ package registers its prefixes at module import; `NamespaceRegistry.reset()`
 module never re-runs, so they are gone for the life of the process. Four distinct
 symptoms, verified:
 
+*Resolved in 0.3.0* (plan P2.5 and the namespace fallback): each item below carries
+its own note. The recommended sequence was followed.
+
 - **Serialization silently emits an undeclared prefix** (`ns_registry.py:298-306` — the
   loop iterates the *registry*, not the prefixes actually used, so anything used-but-absent
   is dropped without a word). This is not hypothetical: the Define-XML creation recipe in
@@ -402,19 +442,29 @@ symptoms, verified:
   (`ParseError: unbound prefix`). `write_xml` goes through the same call, so files are
   affected identically. `tests/test_define_builder.py:438-447` writes such a file and
   asserts only that its size is non-zero, so nothing catches it.
+  *Resolved:* `set_odm_namespace_attributes()` declares every used prefix it can resolve,
+  falling back to `ns_registry.FIXED_PREFIX_URIS` for prefixes bound to one URI in every
+  model (`xs`, `xlink`, `nciodm`, `data`, `arm`), and emits an
+  `OdmlibInteroperabilityWarning` for any it cannot.
 - **Load with an unregistered prefix raises a bare `SyntaxError`** from ElementTree
   (`odm_loader.py:258-259`), outside the `OdmlibError` hierarchy, so `except OdmlibError`
   does not catch it. `XMLDefineLoader` and `XMLArmLoader` re-register their prefixes at
   `create_document` and are safe; `XMLODMLoader` registers only `odm`, so **CT 1.1.1 is
   exposed today**, as is Define-XML when loaded through the ODM loader.
+  *Resolved:* every model package has a re-runnable `register_namespaces()` for its
+  auxiliary prefixes, called from `create_document` by every XML and JSON loader, and an
+  unknown child prefix raises `OdmlibParsingError`.
 - **Interleaved loads silently drop foreign-namespace children.** Loading a Define-XML 2.1
   document, then a 2.0 one, rebinds the global `def` prefix; the first document's
   `MetaDataVersion` then yields 0 `leaf` and 0 `ValueListDef` where it had 3 and 8. The
   per-document snapshot (`loader.py:102`) protects serialization but not deferred loading,
   which reads current global state. No `reset()` involved.
+  *Resolved:* child elements are resolved against the namespace map captured at
+  `create_document` (`DocumentLoader._ns_map`), not the live registry.
 - **`Borg.reset()` rebinds on the subclass** rather than the base (`ns_registry.py:114-122`
   is a `classmethod`, so `cls` is `NamespaceRegistry`), leaving `Borg.namespaces` stale.
   Latent while `NamespaceRegistry` is the only subclass.
+  *Resolved:* `reset()` always rebinds `Borg`'s own dictionaries.
 
 The recommended sequence is: emit an `OdmlibInteroperabilityWarning` when serialization
 would omit a used prefix (~8 lines in one file, no behaviour change, catches all of the
@@ -426,7 +476,10 @@ restore a baseline: that defeats the isolation `tests/conftest.py:16-36` and
 `tests/test_namespace_leak.py` exist to enforce.
 - `odm_element.py:271-286` — a foreign-namespace attribute is reduced to its local name,
   so `{some-uri}Context` silently overwrites an element's own `Context`.
+  *Resolved:* a namespaced attribute sets a field only when its URI belongs to that
+  field's namespace; anything else is ignored with an `OdmlibWarning`.
 - `odm_element.py:667-683` — OID reference detection is hardcoded string sniffing
   (`"OID" in attr`, plus a literal `("leafID", "ArchiveLocationID")` tuple), so any rename
   of a reference attribute silently disables its checking. Phase 1 patches the one case it
   needs; the general fragility remains.
+  *Still open:* deferred to v0.4.0 (0.3.0 plan, section 8).

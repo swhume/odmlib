@@ -114,7 +114,7 @@ datasets = flattener.flatten_all()        # dict of name -> DatasetJSON: 11 core
                                           # (study, standards, datasets, variables, value_level,
                                           # where_clauses, methods, comments, documents,
                                           # codelists, codelist_terms) + 3 lossless extensions
-                                          # (aliases, origins, subclasses — 0.3.0 adds the last)
+                                          # (aliases, origins, subclasses)
 for name, ds in datasets.items():
     print(f"{name}: {ds.records} rows, {len(ds.columns)} columns")
 
@@ -122,6 +122,20 @@ paths = flattener.write_all("out/")       # write each flattened dataset to a fi
 ```
 
 Each value in `datasets` is a `DatasetJSON`, so you can inspect it with `column_names` /
-`rows` / `to_dict()` or write it out. `DefineBuilder` goes the other direction, assembling
-Define-XML structures programmatically. This area is evolving toward v1.0 — introspect the
-installed classes for current methods.
+`rows` / `to_dict()` or write it out. `DefineBuilder` goes the other direction, rebuilding
+the Define-XML object tree from those datasets — or from datasets you author yourself in a
+spreadsheet or database:
+
+```python
+from odmlib import DefineBuilder
+datasets = DefineBuilder.read_all("out/")   # the 11 core files; extensions when present
+define = DefineBuilder(datasets).build()    # -> define_2_1 ODM root
+define.write_xml("rebuilt_define.xml")
+```
+
+The three extension datasets make the round trip lossless for what the core tables cannot
+carry: every `Alias`, every `def:Origin` with its Description and `DocumentRef`s, and every
+`def:SubClass` with its `ParentClass` (the datasets table's `SubClassName` column holds only
+the first). `read_all()` skips a missing extension and the builder then behaves as if it
+had never existed. For anything still out of reach, `add_post_build_hook(fn)` runs
+`fn(odm_root)` just before `build()` returns.

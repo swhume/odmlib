@@ -10,16 +10,16 @@ documents and extensions including Define-XML, Dataset-XML, and CT-XML.
 
 ## Supported Standards
 
-| Standard          | Package                   | Status | Bundled XSD |
-| ----------------- | ------------------------- | ------ | ----------- |
-| ODM 1.3.2         | `odmlib.odm_1_3_2`        | Stable | ✅          |
-| ODM 2.0           | `odmlib.odm_2_0`          | Draft  | ✅          |
-| Define-XML 2.0    | `odmlib.define_2_0`       | Stable | ✅          |
-| Define-XML 2.1    | `odmlib.define_2_1`       | Stable | ✅          |
-| Dataset-XML 1.0.1 | `odmlib.dataset_1_0_1`    | Stable | —           |
-| CT-XML 1.1.1      | `odmlib.ct_1_1_1`         | Stable | —           |
-| ARM 1.0           | `odmlib.arm_1_0`          | Stable | ✅          |
-| Dataset-JSON v1.1 | `odmlib.dataset_json_1_1` | Stable | —           |
+| Standard | Package | Status | Bundled XSD |
+|----------|---------|--------|-------------|
+| ODM 1.3.2 | `odmlib.odm_1_3_2` | Stable | ✅ |
+| ODM 2.0 | `odmlib.odm_2_0` | Draft | ✅ |
+| Define-XML 2.0 | `odmlib.define_2_0` | Stable | ✅ |
+| Define-XML 2.1 | `odmlib.define_2_1` | Stable | ✅ |
+| Dataset-XML 1.0.1 | `odmlib.dataset_1_0_1` | Stable | — |
+| CT-XML 1.1.1 | `odmlib.ct_1_1_1` | Stable | — |
+| ARM 1.0 | `odmlib.arm_1_0` | Stable | ✅ |
+| Dataset-JSON v1.1 | `odmlib.dataset_json_1_1` | Stable | — |
 
 ## Features
 
@@ -66,7 +66,7 @@ use this library correctly — the right loader per standard, namespace registra
 ordering, validation layers, and the serialization pitfalls that are easy to get wrong by hand.
 
 The skill lives in this repository at `.claude/skills/odmlib/`. It is **not** part of the PyPI
-package, so `pip install odmlib` does not install it.
+package, so `pip install odmlib` does not install it. 
 
 Use the follow commands to install the skill from the odmlib GitHub repo:
 
@@ -355,7 +355,7 @@ odm.to_xml_string(xml_declaration=True)   # exactly what write_xml() writes
 `ET.canonicalize()`, `ET.indent()` pretty-printing, and grafting into a host document all
 work. It costs one serialize + reparse (~8 ms for a 166 KB Define-XML document).
 
-`to_xml()` is different: it is odmlib's internal _serialization buffer_, with literal
+`to_xml()` is different: it is odmlib's internal *serialization buffer*, with literal
 prefixed tags (`def:leaf`) and **no** `xmlns` at all — the shared tree builder behind
 `to_xml_string()` and `write_xml()`. `ET.tostring(obj.to_xml())` is therefore not a
 substitute — on Define-XML it fails to parse (`unbound prefix`), and on ODM it parses into
@@ -399,13 +399,13 @@ validator = ODMSchemaValidator(standard="odm", version="1.3.2")
 validator.validate_file("study.xml")               # raises OdmlibSchemaValidationError on failure
 ```
 
-| `standard` | `version`         | Validates                            |
-| ---------- | ----------------- | ------------------------------------ |
-| `"odm"`    | `"1.3.2"`         | ODM 1.3.2                            |
-| `"odm"`    | `"2.0"`           | ODM 2.0                              |
-| `"define"` | `"2.0"`           | Define-XML 2.0                       |
-| `"define"` | `"2.1"`           | Define-XML 2.1                       |
-| `"arm"`    | `"1.0"`           | ARM 1.0 in a Define-XML 2.0 document |
+| `standard` | `version` | Validates |
+|------------|-----------|-----------|
+| `"odm"`    | `"1.3.2"` | ODM 1.3.2 |
+| `"odm"`    | `"2.0"`   | ODM 2.0 |
+| `"define"` | `"2.0"`   | Define-XML 2.0 |
+| `"define"` | `"2.1"`   | Define-XML 2.1 |
+| `"arm"`    | `"1.0"`   | ARM 1.0 in a Define-XML 2.0 document |
 | `"arm"`    | `"1.0-define2.1"` | ARM 1.0 in a Define-XML 2.1 document |
 
 ARM has two entries because it layers onto Define-XML, and the two Define-XML
@@ -424,7 +424,7 @@ validator = ODMSchemaValidator(xsd_file="/path/to/schema.xsd")
 ### Combined validation with error collection
 
 Collect every error in a single pass instead of stopping at the first failure.
-Each layer — element order, OID integrity, and conformance — reports _all_ the
+Each layer — element order, OID integrity, and conformance — reports *all* the
 problems it finds, so one run gives you the complete picture:
 
 ```python

@@ -219,11 +219,14 @@ Every model object subclasses `ODMElement` and inherits:
 .verify_conformance(validator)        # Cerberus conformance
 
 # Unified validation (preferred entry point)
-.validate(collect_errors=False, oid_checker=None, conformance_checker=None, max_errors=None)
+.validate(collect_errors=False, oid_checker=None, conformance_checker=None, max_errors=None,
+          rule_checker=None)
 ```
 
 `validate()` runs `verify_order()` always, then `verify_oids` and `verify_conformance` if
-those checkers are supplied. With `collect_errors=False` it fails fast and returns `True`;
+those checkers are supplied. From 0.3.0, `rule_checker=` (a `BusinessRuleChecker` from
+`odmlib.create_rule_checker("odm_2_0")`) adds a fourth, opt-in layer: spec rules the XSD
+cannot express. It never runs on load. With `collect_errors=False` it fails fast and returns `True`;
 with `collect_errors=True` it returns a list of `OdmlibError` (empty == valid).
 
 **`collect_errors=True` returns every defect all three layers can find** — one error per

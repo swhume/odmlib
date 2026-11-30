@@ -12,12 +12,18 @@ failure, or a subclass for one kind::
     │   ├── OdmlibConformanceError
     │   ├── OdmlibElementOrderError
     │   ├── OdmlibErrorLimitError
-    │   └── OdmlibSchemaValidationError
+    │   ├── OdmlibSchemaValidationError
+    │   └── OdmlibBusinessRuleError
     ├── OdmlibTypeError
     ├── OdmlibParsingError
     │   └── OdmlibLoaderStateError
     ├── OdmlibSerializationError
     └── OdmlibNamespaceError
+
+    OdmlibWarning
+    ├── OdmlibDeprecationWarning
+    ├── OdmlibInteroperabilityWarning
+    └── OdmlibBusinessRuleWarning
 
 .. versionchanged:: 0.3.0
     ``OdmlibValidationError``, ``OdmlibLoaderStateError`` and
@@ -211,6 +217,33 @@ class OdmlibSchemaValidationError(OdmlibValidationError):
         Exception.__init__(self, wrapped_exception)
 
 
+class OdmlibBusinessRuleError(OdmlibValidationError):
+    """A business rule failed (see :mod:`odmlib.business_rules`).
+
+    Raised by :meth:`~odmlib.odm_element.ODMElement.verify_business_rules` and
+    collected by :meth:`~odmlib.odm_element.ODMElement.validate` when it is given a
+    ``rule_checker``.
+
+    Attributes:
+        rule_id: The rule's identifier, e.g. ``"ODM20-M02"``.
+        citation: Where the rule comes from.
+        severity: The finding's severity. ``"warning"`` when a warning was promoted
+            by ``warnings_as_errors``; ``"error"`` otherwise.
+
+    .. versionadded:: 0.3.0
+    """
+
+    def __init__(self, message, *, rule_id=None, citation=None, severity="error", **kwargs):
+        self.rule_id = rule_id
+        self.citation = citation
+        self.severity = severity
+        super().__init__(f"{rule_id}: {message}" if rule_id else message, **kwargs)
+
+    def _format(self):
+        text = super()._format()
+        return f"{text}\n  Source: {self.citation}" if self.citation else text
+
+
 # ---------------------------------------------------------------------------
 # Type errors
 # ---------------------------------------------------------------------------
@@ -305,6 +338,32 @@ class OdmlibDeprecationWarning(OdmlibWarning, DeprecationWarning):
 
 class OdmlibInteroperabilityWarning(OdmlibWarning):
     """Issued for constructs that are valid but may cause interoperability issues."""
+
+
+class OdmlibBusinessRuleWarning(OdmlibWarning):
+    """A business rule with severity ``"warning"`` found a problem.
+
+    Issued by :meth:`~odmlib.odm_element.ODMElement.verify_business_rules` and by
+    :meth:`~odmlib.odm_element.ODMElement.validate` (both modes). Carries the same
+    attributes as :class:`OdmlibBusinessRuleError`, plus ``element_path`` and
+    ``element_type``.
+
+    .. versionadded:: 0.3.0
+    """
+
+    def __init__(self, message, *, rule_id=None, citation=None, severity="warning",
+                 element_path=None, element_type=None):
+        self.rule_id = rule_id
+        self.citation = citation
+        self.severity = severity
+        self.element_path = element_path
+        self.element_type = element_type
+        parts = [f"{rule_id}: {message}" if rule_id else message]
+        if element_path:
+            parts.append(f"  Context: {element_path}")
+        if citation:
+            parts.append(f"  Source: {citation}")
+        super().__init__("\n".join(parts))
 
 
 # ---------------------------------------------------------------------------

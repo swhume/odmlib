@@ -951,6 +951,33 @@ class ODMElement(metaclass=ODMMeta):
         result = validator.check_conformance(doc_dict, type(self).__name__)
         return result
 
+    def verify_business_rules(self, rule_checker: Any) -> bool:
+        """Check this element and its descendants against business rules, failing fast.
+
+        Business rules are spec rules the XSD cannot express (see
+        :mod:`odmlib.business_rules`). They are opt-in: loading never runs them.
+
+        Args:
+            rule_checker: A :class:`~odmlib.business_rules.BusinessRuleChecker`,
+                e.g. from :func:`~odmlib.business_rules.create_rule_checker`.
+
+        Returns:
+            True when no finding counts as an error. Each warning met before that
+            point is issued as an
+            :class:`~odmlib.exceptions.OdmlibBusinessRuleWarning`.
+
+        Raises:
+            OdmlibBusinessRuleError: The first error, in document order.
+
+        See also:
+            ``rule_checker.check(elem)`` collects every finding without raising, and
+            :meth:`validate` with ``collect_errors=True`` and ``rule_checker=`` adds
+            them to its list.
+
+        .. versionadded:: 0.3.0
+        """
+        return bool(rule_checker.verify(self))
+
     def verify_order(self) -> bool:
         """Verify that child elements are in the model declaration order.
 
@@ -1056,13 +1083,13 @@ class ODMElement(metaclass=ODMMeta):
             self.__dict__[name] = elem
 
     def validate(self, collect_errors=False, oid_checker=None,
-                 conformance_checker=None, max_errors=None):
+                 conformance_checker=None, max_errors=None, rule_checker=None):
         """Validate this element and all children.
 
-        Runs up to three layers: element order, OID uniqueness and ref/def
-        integrity, and Cerberus conformance. In collect mode each layer
-        enumerates *every* problem it can find rather than stopping at its
-        first.
+        Runs up to four layers: element order, OID uniqueness and ref/def
+        integrity, Cerberus conformance, and business rules. In collect mode
+        each layer enumerates *every* problem it can find rather than stopping
+        at its first.
 
         Args:
             collect_errors: If True, accumulate every error each layer can
@@ -1087,6 +1114,14 @@ class ODMElement(metaclass=ODMMeta):
                 (the default) collects everything. Ignored when
                 ``collect_errors`` is False. ``max_errors=0`` checks nothing
                 and returns just the limit marker.
+            rule_checker: Optional
+                :class:`~odmlib.business_rules.BusinessRuleChecker`, e.g. from
+                :func:`~odmlib.business_rules.create_rule_checker`. Its error
+                findings are raised (fail-fast) or collected as
+                :class:`~odmlib.exceptions.OdmlibBusinessRuleError`; its warning
+                findings are issued as
+                :class:`~odmlib.exceptions.OdmlibBusinessRuleWarning` in both
+                modes. Without it, ``validate()`` runs no business rules.
 
         Returns:
             If ``collect_errors=False``: ``True`` (or raises on first error).
@@ -1118,6 +1153,9 @@ class ODMElement(metaclass=ODMMeta):
             ``collect_errors=True`` returned at most one error per layer
             (three in total), so ``len(errors)`` may be larger than before.
             Added ``max_errors``.
+
+        .. versionchanged:: 0.3.0
+            Added ``rule_checker``, the business-rule layer.
         """
         if not collect_errors:
             # Fail-fast — preserves existing behaviour exactly
@@ -1126,6 +1164,8 @@ class ODMElement(metaclass=ODMMeta):
                 self.verify_oids(oid_checker)
             if conformance_checker:
                 self.verify_conformance(conformance_checker)
+            if rule_checker:
+                self.verify_business_rules(rule_checker)
             return True
 
         collector = ErrorCollector(max_errors=max_errors)
@@ -1150,12 +1190,21 @@ class ODMElement(metaclass=ODMMeta):
                 for expanded in e.expand():
                     collector.add_error(expanded)
 
+        def _rule_layer():
+            rule_checker.check(self)
+            for finding in rule_checker.warnings:
+                warnings.warn(finding.to_warning(), stacklevel=4)
+            for finding in rule_checker.errors:
+                collector.add_error(finding.to_exception())
+
         layers = [_order_layer]
         if oid_checker:
             _warn_if_checker_dirty(oid_checker)
             layers.append(_oid_layer)
         if conformance_checker:
             layers.append(_conformance_layer)
+        if rule_checker:
+            layers.append(_rule_layer)
 
         for layer in layers:
             if collector.is_full:

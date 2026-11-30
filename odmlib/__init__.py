@@ -22,6 +22,8 @@ from odmlib.exceptions import (
     OdmlibWarning,
     OdmlibDeprecationWarning,
     OdmlibInteroperabilityWarning,
+    OdmlibBusinessRuleError,
+    OdmlibBusinessRuleWarning,
     ErrorCollector,
     ErrorReporting,
     is_collecting_checker,
@@ -31,6 +33,7 @@ from odmlib.mode import ValidationMode, permissive, get_mode, set_mode
 from odmlib.context import open_odm, open_define
 from odmlib.builder import ODMBuilder
 from odmlib.oid_generator import DynamicOIDRef, create_oid_checker
+from odmlib.business_rules import BusinessRuleChecker, create_rule_checker
 _LAZY = {
     "DatasetJSON": "odmlib.dataset_json_1_1.model",
     "Column": "odmlib.dataset_json_1_1.model",
@@ -56,6 +59,9 @@ __all__ = [
     # OID integrity checking
     "DynamicOIDRef",
     "create_oid_checker",
+    # opt-in business rules
+    "BusinessRuleChecker",
+    "create_rule_checker",
     # exception hierarchy
     "OdmlibError",
     "OdmlibValidationError",
@@ -73,6 +79,8 @@ __all__ = [
     "OdmlibWarning",
     "OdmlibDeprecationWarning",
     "OdmlibInteroperabilityWarning",
+    "OdmlibBusinessRuleError",
+    "OdmlibBusinessRuleWarning",
     "ErrorCollector",
     "ErrorReporting",
     "is_collecting_checker",

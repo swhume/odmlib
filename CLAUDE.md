@@ -281,6 +281,32 @@ Uses Cerberus schemas (see `rules/metadata_schema.py` in each model package):
 - `verify_conformance(validator)` checks structure against schema
 - Schemas are manually maintained per model (not auto-generated yet)
 
+### Business Rules (opt-in, 0.3.0)
+
+Spec rules the XSD cannot express. The engine is `odmlib/business_rules.py`
+(`Rule`, `BusinessRuleChecker`, `create_rule_checker(model_package)`). A rule set is a
+`RULES` tuple in `odmlib/<model_package>/rules/business_rules.py`; only `odm_2_0` has one
+(9 rules, IDs `ODM20-*`). They run only through `checker.check(root)`,
+`root.verify_business_rules(checker)`, or `validate(..., rule_checker=checker)`, the
+fourth layer. Loading never runs them.
+
+- **The boundary.** odmlib checks rules about the *content* of the model: what the XSD
+  cannot express, or what the spec states for an element and the metadata it refers to.
+  Published conformance rule sets, and checks on the file as written (line numbers,
+  element order, undeclared content), belong to the tools built on odmlib. That is why
+  the Define-XML 2.1 rules live in defineutils' `defineconform`, and why a crfutils
+  conformance command should wrap this checker, as crfrefs wraps `create_oid_checker`.
+- A check reads only `element.__dict__`, never the descriptors, so it cannot auto-create
+  children (`test_checker_does_not_mutate_tree`).
+- A rule needing metadata (ODM20-M01) yields `Skip`, recorded in `checker.skipped`. It does
+  not report a finding when the metadata or the definition is missing; dangling
+  references are the OID checker's job.
+- Checks shared across models (the SubClass `ParentClass` hierarchy) live in
+  `business_rules.py`, so Define-XML 2.1 can register them under its own IDs.
+- `ODM20_SPEC_ISSUES.md` records every ODM v2.0 spec/XSD conflict and odmlib's behaviour
+  for it. Update it when a rule is added. Upstream example content that breaks a rule is
+  pinned in `tests/test_odm_2_0_business_rules.py::KNOWN_RULE_FINDINGS`, by equality.
+
 ### XSD Schema Validation
 
 odmlib bundles the official CDISC XSDs under `odmlib/schemas/<standard>/<version>/`

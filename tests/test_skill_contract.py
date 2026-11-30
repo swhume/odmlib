@@ -235,6 +235,7 @@ class TestDocumentedSignatures(TestCase):
             ("oid_checker", None),
             ("conformance_checker", None),
             ("max_errors", None),
+            ("rule_checker", None),
         ])
 
     def test_create_oid_checker(self):

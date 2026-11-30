@@ -513,6 +513,44 @@ loads it.
   The module also covers the interleaving, hand-built ReferenceData and Association
   (no fixture has either), the containers and the loader accessors.
 
+### Added — opt-in business-rule checker (0.3.0 plan, P5)
+
+- **`odmlib.business_rules`** checks spec rules the XSD cannot express. A
+  `BusinessRuleChecker` runs a set of `Rule`s over a tree:
+  - `checker.check(root)` collects every finding into `checker.findings` (also `.errors`,
+    `.warnings`) and returns `True` when none is an error;
+  - `root.verify_business_rules(checker)` raises the first error;
+  - `root.validate(..., rule_checker=checker)` runs the rules as a fourth layer.
+
+  `create_rule_checker("odm_2_0", select=None, ignore=None, metadata=None,
+  warnings_as_errors=False)` builds one. Both are exported from `odmlib`. Loading never
+  runs the rules, and `validate()` without `rule_checker` behaves as before.
+- **The ODM v2.0 rule set** (`odmlib/odm_2_0/rules/business_rules.py`) has 9 rules:
+  - ODM20-M01: `ItemGroupRepeatKey` iff the ItemGroupDef repeats;
+  - ODM20-M02: no `Value` when `IsNull="Yes"`;
+  - ODM20-D001: one of `StudyEventGroupOID`/`StudyEventOID`;
+  - ODM20-D105 (warning): `MethodOID` together with the required `TimepointTarget`;
+  - ODM20-D107: `TranslatedText/@Type` and `div` agree;
+  - ODM20-X01: one of `Code`/`ExternalCodeLib`;
+  - ODM20-X02: exactly two `KeySet`s;
+  - ODM20-SC01/SC02: a consistent, acyclic `SubClass/@ParentClass` hierarchy.
+
+  M01 needs metadata. For a ClinicalData-only file, pass `metadata=` (an `ODM`, `Study` or
+  `MetaDataVersion`). Without metadata the rule is skipped and listed in
+  `checker.skipped`, not reported.
+- **New exceptions:** `OdmlibBusinessRuleError(OdmlibValidationError)` and
+  `OdmlibBusinessRuleWarning(OdmlibWarning)`. Each carries `rule_id`, `citation`,
+  `severity` and `element_path`.
+- **`ODM20_SPEC_ISSUES.md`** records how odmlib handles every spec/XSD conflict and
+  omission in the odm-v2 findings (42 + 9), and M01–M05. It also covers odmlib's
+  deliberate choices and the errors in the vendored example content. One new finding:
+  the spec's example `TimepointTarget="-----T09"` is rejected by the XSD, and so by
+  odmlib.
+- **Tests:** `tests/test_odm_2_0_business_rules.py`. Two DataExchange-ODM examples
+  (Columbia, Matrix_CRF) omit repeat keys on `Repeating="Static"` groups: 27 M01
+  findings, pinned in `KNOWN_RULE_FINDINGS`. Every other vendored document and the P4
+  hand-built document have no findings.
+
 ## [0.2.1] - 2026-08-27
 
 ### Added — Claude Code skill

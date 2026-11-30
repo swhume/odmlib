@@ -191,7 +191,8 @@ print(len(mdv.ItemGroupDef), len(mdv.ItemDef))
 ## Validation discipline — make it the default, not an afterthought
 
 Treat a generated or modified document as unfinished until it validates. odmlib gives one
-unified entry point, `ODMElement.validate()`, that runs up to three independent checks.
+unified entry point, `ODMElement.validate()`, that runs up to three independent checks
+(0.3.0 adds a fourth, opt-in one: `rule_checker=`, the ODM v2.0 business rules).
 `collect_errors=True` returns **every** problem all three layers can find, in one pass:
 
 ```python

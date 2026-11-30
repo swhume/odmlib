@@ -15,7 +15,9 @@ Reference:
 """
 from __future__ import annotations
 
+import gzip
 import json
+import zlib
 from typing import Any, Optional, List
 
 import odmlib.odm_element as OE
@@ -354,6 +356,29 @@ class DatasetJSON(DatasetJSONElement):
             for row in rows:
                 f.write(json.dumps(row) + "\n")
 
+    def write_dsjc(self, filename: str, compresslevel: int = 9) -> None:
+        """Write this dataset to a Compressed Dataset-JSON (DSJC) file.
+
+        DSJC format: zlib-compressed NDJSON.
+
+        Args:
+            filename (str): Output file path (typically ``.dsjc``).
+            compresslevel (int): zlib compression level from 0 (no compression)
+                to 9 (maximum compression, default: 9).
+        """
+        d = self.to_dict()
+        rows = d.pop("rows", [])
+        with gzip.open(
+            filename,
+            "wt",
+            encoding="utf-8",
+            compresslevel=compresslevel,
+            newline="\n",
+        ) as f:
+            f.write(json.dumps(d) + "\n")
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+
     @classmethod
     def from_dict(cls, data: dict) -> DatasetJSON:
         """Construct a DatasetJSON from a dictionary.
@@ -434,6 +459,43 @@ class DatasetJSON(DatasetJSONElement):
         if not lines:
             raise OdmlibParsingError(
                 f"Empty NDJSON file: {filename}",
+                hint="Line 1 must hold the dataset metadata as a JSON object")
+        metadata = _loads(lines[0], f"{filename}, line 1")
+        rows = [_loads(line, f"{filename}, line {number}")
+                for number, line in enumerate(lines[1:], start=2) if line.strip()]
+        if rows:
+            metadata["rows"] = rows
+            if "records" not in metadata:
+                metadata["records"] = len(rows)
+        return cls.from_dict(metadata)
+
+    @classmethod
+    def read_dsjc(cls, filename: str) -> DatasetJSON:
+        """Read a DatasetJSON from a Compressed Dataset-JSON (DSJC) file.
+
+        DSJC format: zlib-compressed NDJSON.
+
+        Args:
+            filename (str): Input file path.
+
+        Returns:
+            DatasetJSON: Constructed instance.
+
+        Raises:
+            OdmlibParsingError: If the file is not valid compressed data, is
+                not UTF-8, is empty, or any non-blank line is not well-formed
+                JSON (the message names the line).
+        """
+        try:
+            with gzip.open(filename, "rt", encoding="utf-8") as f:
+                lines = f.readlines()
+        except (gzip.BadGzipFile, EOFError, zlib.error, UnicodeDecodeError) as ex:
+            raise OdmlibParsingError(
+                f"Invalid DSJC file: {filename}: {ex}",
+                hint="A DSJC file is compressed Dataset-NDJSON") from ex
+        if not lines:
+            raise OdmlibParsingError(
+                f"Empty DSJC file: {filename}",
                 hint="Line 1 must hold the dataset metadata as a JSON object")
         metadata = _loads(lines[0], f"{filename}, line 1")
         rows = [_loads(line, f"{filename}, line {number}")

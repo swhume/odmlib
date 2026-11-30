@@ -561,7 +561,12 @@ ds.columns = [
 ]
 ds.rows = [["SUBJ-001", 34], ["SUBJ-002", 28], ["SUBJ-003", 45]]
 
+# Standard Dataset-JSON
 ds.write_json("dm.json")
+# Dataset-JSON NDJSON format
+ds.write_ndjson("dm.ndjson")
+# Dataset-JSON DSJC format
+ds.write_dsjc("dm.dsjc")
 ```
 
 Convert between Dataset-XML and Dataset-JSON:

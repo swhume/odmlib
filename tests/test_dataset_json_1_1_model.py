@@ -11,6 +11,7 @@ Tests cover Column, SourceSystem, and DatasetJSON classes including:
 - XML serialization disabled (NotImplementedError)
 - Edge cases (metadata-only mode, null values in rows, empty datasets)
 """
+import gzip
 import json
 import os
 import tempfile
@@ -475,6 +476,97 @@ class TestDatasetJSON(unittest.TestCase):
         try:
             with self.assertRaises(ValueError):
                 DatasetJSON.read_ndjson(tmpfile)
+        finally:
+            os.unlink(tmpfile)
+
+    # --- DSJC ---
+
+    def test_write_dsjc_structure(self):
+        dsj = self._make_full()
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            dsj.write_dsjc(tmpfile)
+            with open(tmpfile, "rb") as raw:
+                self.assertEqual(raw.read(2), b"\x1f\x8b")
+            with gzip.open(tmpfile, "rt", encoding="utf-8") as f:
+                lines = f.readlines()
+            meta = json.loads(lines[0])
+            self.assertNotIn("rows", meta)
+            self.assertEqual(meta["name"], "DM")
+            self.assertEqual(meta["records"], 2)
+            self.assertEqual(len(lines), 3)
+            self.assertEqual(json.loads(lines[1]), ["STUDY01", "SUBJ001", 84])
+            self.assertEqual(json.loads(lines[2]), ["STUDY01", "SUBJ002", 76])
+        finally:
+            os.unlink(tmpfile)
+
+    def test_dsjc_roundtrip(self):
+        dsj = self._make_full()
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            dsj.write_dsjc(tmpfile)
+            dsj2 = DatasetJSON.read_dsjc(tmpfile)
+            self.assertEqual(dsj.to_dict(), dsj2.to_dict())
+        finally:
+            os.unlink(tmpfile)
+
+    def test_dsjc_compresslevel(self):
+        dsj = self._make_full()
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            for level in (0, 1, 9):
+                dsj.write_dsjc(tmpfile, compresslevel=level)
+                dsj2 = DatasetJSON.read_dsjc(tmpfile)
+                self.assertEqual(dsj.to_dict(), dsj2.to_dict())
+        finally:
+            os.unlink(tmpfile)
+
+    def test_dsjc_metadata_only(self):
+        """DSJC with no rows is just one compressed metadata line."""
+        dsj = DatasetJSON(
+            datasetJSONCreationDateTime="2024-01-01T00:00:00",
+            datasetJSONVersion="1.1.0",
+            itemGroupOID="IG.DM",
+            records=0,
+            name="DM",
+            label="Demographics",
+            columns=self._make_columns(),
+        )
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            dsj.write_dsjc(tmpfile)
+            with gzip.open(tmpfile, "rt", encoding="utf-8") as f:
+                lines = f.readlines()
+            self.assertEqual(len(lines), 1)
+            dsj2 = DatasetJSON.read_dsjc(tmpfile)
+            self.assertEqual(dsj2.name, "DM")
+            self.assertEqual(dsj2.records, 0)
+        finally:
+            os.unlink(tmpfile)
+
+    def test_read_dsjc_empty_file(self):
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False) as f:
+            tmpfile = f.name
+        try:
+            with gzip.open(tmpfile, "wt", encoding="utf-8"):
+                pass
+            with self.assertRaises(ValueError):
+                DatasetJSON.read_dsjc(tmpfile)
+        finally:
+            os.unlink(tmpfile)
+
+    def test_read_dsjc_invalid_gzip(self):
+        with tempfile.NamedTemporaryFile(suffix=".dsjc", delete=False,
+                                          mode="w") as f:
+            f.write("not a gzip file")
+            tmpfile = f.name
+        try:
+            with self.assertRaises(gzip.BadGzipFile):
+                DatasetJSON.read_dsjc(tmpfile)
         finally:
             os.unlink(tmpfile)
 

@@ -15,6 +15,7 @@ Reference:
 """
 from __future__ import annotations
 
+import gzip
 import json
 from typing import Any, Optional, List
 
@@ -336,6 +337,29 @@ class DatasetJSON(DatasetJSONElement):
             for row in rows:
                 f.write(json.dumps(row) + "\n")
 
+    def write_dsjc(self, filename: str, compresslevel: int = 9) -> None:
+        """Write this dataset to a Compressed Dataset-JSON (DSJC) file.
+
+        DSJC format: zlib-compressed NDJSON.
+
+        Args:
+            filename (str): Output file path (typically ``.dsjc``).
+            compresslevel (int): zlib compression level from 0 (no compression)
+                to 9 (maximum compression, default: 9).
+        """
+        d = self.to_dict()
+        rows = d.pop("rows", [])
+        with gzip.open(
+            filename,
+            "wt",
+            encoding="utf-8",
+            compresslevel=compresslevel,
+            newline="\n",
+        ) as f:
+            f.write(json.dumps(d) + "\n")
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+
     @classmethod
     def from_dict(cls, data: dict) -> DatasetJSON:
         """Construct a DatasetJSON from a dictionary.
@@ -404,6 +428,30 @@ class DatasetJSON(DatasetJSONElement):
             lines = f.readlines()
         if not lines:
             raise ValueError("Empty NDJSON file")
+        metadata = json.loads(lines[0])
+        rows = [json.loads(line) for line in lines[1:] if line.strip()]
+        if rows:
+            metadata["rows"] = rows
+            if "records" not in metadata:
+                metadata["records"] = len(rows)
+        return cls.from_dict(metadata)
+
+    @classmethod
+    def read_dsjc(cls, filename: str) -> DatasetJSON:
+        """Read a DatasetJSON from a Compressed Dataset-JSON (DSJC) file.
+
+        DSJC format: zlib-compressed NDJSON.
+
+        Args:
+            filename (str): Input file path.
+
+        Returns:
+            DatasetJSON: Constructed instance.
+        """
+        with gzip.open(filename, "rt", encoding="utf-8") as f:
+            lines = f.readlines()
+        if not lines:
+            raise ValueError("Empty DSJC file")
         metadata = json.loads(lines[0])
         rows = [json.loads(line) for line in lines[1:] if line.strip()]
         if rows:

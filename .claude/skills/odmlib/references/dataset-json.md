@@ -110,8 +110,11 @@ loader.open_odm_document("defineV21-SDTM.xml")
 odm = loader.root()
 
 flattener = DefineFlattener(odm)
-datasets = flattener.flatten_all()        # dict of name -> DatasetJSON (study, datasets,
-                                          # variables, valuelevel, codelists, dictionaries, …)
+datasets = flattener.flatten_all()        # dict of name -> DatasetJSON: 11 core tables
+                                          # (study, standards, datasets, variables, value_level,
+                                          # where_clauses, methods, comments, documents,
+                                          # codelists, codelist_terms) + 3 lossless extensions
+                                          # (aliases, origins, subclasses — 0.3.0 adds the last)
 for name, ds in datasets.items():
     print(f"{name}: {ds.records} rows, {len(ds.columns)} columns")
 

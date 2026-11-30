@@ -89,21 +89,25 @@ Most elements accept an optional ``Description`` child with translated text:
 Using the Builder API
 ---------------------
 
-odmlib also provides a fluent builder API for common construction patterns:
+odmlib also provides a fluent builder for ODM 1.3.2 and ODM 2.0 documents:
 
 .. code-block:: python
 
-    from odmlib.builder import ODMBuilder
+    from odmlib import ODMBuilder
 
-    builder = ODMBuilder()
-    odm = (builder
-        .odm(FileOID="F.001", FileType="Snapshot",
-             CreationDateTime="2024-01-01T00:00:00")
-        .study(OID="S.001")
-        .global_variables("My Study", "A study", "PROT-001")
-        .metadata_version(OID="MDV.001", Name="Version 1")
+    odm = (ODMBuilder("odm_1_3_2")
+        .set_file(FileOID="F.001", FileType="Snapshot",
+                  CreationDateTime="2024-01-01T00:00:00")
+        .add_study("S.001", "My Study", "A study", "PROT-001")
+        .add_metadata_version(OID="MDV.001", Name="Version 1")
+        .add_item_group_def(OID="IG.DM", Name="Demographics", Repeating="No")
+        .add_item_ref(ItemOID="IT.AGE", Mandatory="Yes", OrderNumber=1)
+        .add_item_def(OID="IT.AGE", Name="Age", DataType="integer")
         .build()
     )
+
+See :doc:`builder` for both models, the ODM 2.0 metadata methods, and which element
+each call targets.
 
 Creating a Define-XML 2.1 Document
 ------------------------------------

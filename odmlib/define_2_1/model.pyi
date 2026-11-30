@@ -1,5 +1,5 @@
 from __future__ import annotations
-from typing import Optional, List
+from typing import Any, Dict, List, Optional
 from odmlib.odm_element import ODMElement
 from odmlib.odm_1_3_2 import model as ODMBase
 
@@ -70,11 +70,13 @@ class leaf(ODMElement):
 class SubClass(ODMElement):
     Name: Optional[str]
     ParentClass: Optional[str]
+    def parent_chain(self, klass: Class) -> List[Optional[str]]: ...
 
 
 class Class(ODMElement):
     Name: Optional[str]
     SubClass: List[SubClass]
+    def subclass_tree(self) -> Dict[Optional[str], Any]: ...
 
 
 class ItemGroupDef(ODMBase.ItemGroupDef):

@@ -21,16 +21,22 @@ documents and extensions including Define-XML, Dataset-XML, and CT-XML.
 | ARM 1.0 | `odmlib.arm_1_0` | Stable | ✅ |
 | Dataset-JSON v1.1 | `odmlib.dataset_json_1_1` | Stable | — |
 
+The status is that of odmlib's model, not of the standard. The ODM 2.0 standard is final,
+and odmlib models every element of its XSD, ClinicalData included; the model is still
+marked Draft, as is the standard's JSON representation.
+
 ## Features
 
 - **Object-oriented interface**: work with ODM elements as Python objects
 - **Type-validated attributes**: all assignments validated at assignment time
 - **Bidirectional serialization**: convert between XML, JSON, and Python dicts
-- **Validation**: OID uniqueness, ref/def integrity, Cerberus conformance, element ordering
+- **Validation**: OID uniqueness, ref/def integrity, Cerberus conformance, element ordering,
+  and opt-in business rules for spec rules the XSD cannot express (ODM 2.0, Define-XML 2.1)
 - **Bundled CDISC schemas**: XSD validation for ODM, Define-XML, and ARM with no downloads
 - **Dynamic OID checking**: automatic ref/def mapping via model introspection
 - **Extensible**: create custom extensions by subclassing model classes
-- **Builder API**: fluent `ODMBuilder` for programmatic document construction
+- **Builder API**: fluent `ODMBuilder` for ODM 1.3.2 and 2.0 documents, including ODM 2.0
+  standards, comments, documents, value-level metadata, origins and coding
 - **Context managers**: `open_odm()` and `open_define()` for safe file handling
 - **Dataset-JSON v1.1**: create, read, write, and convert CDISC Dataset-JSON documents
 - **Define-XML roundtrip**: flatten Define-XML to tabular Dataset-JSON and rebuild via `DefineFlattener`/`DefineBuilder`
@@ -279,6 +285,13 @@ odm = (ODMBuilder("odm_1_3_2")
 odm.write_xml("study.xml")
 ```
 
+For ODM 2.0, `ODMBuilder("odm_2_0")` adds `add_standard`, `add_comment_def`, `add_leaf`,
+`add_where_clause_def`, `add_value_list_def`, `add_nested_item_group_ref`,
+`with_document_ref`, `with_value_list_ref`, `with_where_clause_ref`, `with_origin`,
+`with_coding`, `with_prompt`, `with_definition` and `with_completion_instructions`. The
+builder does not build ClinicalData or Define-XML; use the model classes for those. See
+the [builder guide](https://swhume.github.io/odmlib/guides/builder.html).
+
 ### Context Managers
 
 Context managers load a document on entry, making read-modify-write workflows
@@ -377,7 +390,8 @@ silently dropped. Use `to_xml_string()` for text and `to_element()` when you wan
 
 ## Validation
 
-odmlib provides four independent validation layers.
+odmlib provides five independent validation layers: OID integrity, conformance, XSD,
+element ordering, and opt-in business rules.
 
 ### OID uniqueness and ref/def integrity
 
@@ -434,11 +448,33 @@ or local schema, pass a path instead:
 validator = ODMSchemaValidator(xsd_file="/path/to/schema.xsd")
 ```
 
+### Business rules (opt-in)
+
+Some rules are stated only in the specification, and some XSD constraints cannot be
+expressed by odmlib's descriptors. The business-rule checker covers them for ODM 2.0
+(9 rules: repeat keys, `IsNull` with a `Value`, `FormalExpression`'s choice of `Code` or
+`ExternalCodeLib`, exactly two `KeySet`s in an `Association`, the SubClass hierarchy, and
+more) and for Define-XML 2.1 (the SubClass hierarchy). Loading never runs it.
+
+```python
+from odmlib import create_rule_checker
+
+checker = create_rule_checker("odm_2_0")         # or "define_2_1"
+if not checker.check(odm):                       # collects every finding
+    for finding in checker.findings:
+        print(finding)        # rule ID, severity, message, element path
+odm.verify_business_rules(checker)               # or fail fast on the first error
+```
+
+For a clinical-data file without its metadata, pass the metadata:
+`create_rule_checker("odm_2_0", metadata=metadata_odm)`. The 225 published Define-XML
+conformance rules are not part of odmlib; they belong in tools built on it.
+
 ### Combined validation with error collection
 
 Collect every error in a single pass instead of stopping at the first failure.
-Each layer — element order, OID integrity, and conformance — reports *all* the
-problems it finds, so one run gives you the complete picture:
+Each layer — element order, OID integrity, conformance, and business rules — reports
+*all* the problems it finds, so one run gives you the complete picture:
 
 ```python
 from odmlib.oid_generator import create_oid_checker
@@ -447,6 +483,11 @@ checker = create_oid_checker("odm_1_3_2")
 errors = odm.validate(collect_errors=True, oid_checker=checker)
 for err in errors:
     print(err)
+
+# ODM 2.0 or Define-XML 2.1: add the business rules as a fourth in-memory layer
+from odmlib import create_rule_checker
+errors = odm2.validate(collect_errors=True, oid_checker=create_oid_checker("odm_2_0"),
+                       rule_checker=create_rule_checker("odm_2_0"))
 ```
 
 Use `max_errors` to cap the list on a badly broken document — the final entry is
@@ -632,22 +673,26 @@ python -m pytest tests/test_odm_loader.py -v
 - No `ItemData[Type]` support (typed item data elements, deprecated in ODM v2.0)
 - No `ds:Signature` support (digital signatures)
 - Single `MetaDataVersion` per load by default (use `idx` parameter for others)
-- ODM v2.0 implementation is still draft, but every element the ODM 2.0 XSD defines is
-  modelled: metadata, AdminData and, since 0.3.0, ClinicalData, ReferenceData and
-  Association (load them with `loader.ClinicalData()` / `loader.ReferenceData()`). The
-  model's divergence from the schema is pinned by `tests/test_odm_2_0_xsd_alignment.py`.
-  What remains:
-  - **Two deliberate approximations**, documented in the class docstrings and caught by
-    `ODMSchemaValidator` rather than at build time: `FormalExpression` — the XSD requires
-    exactly one of `Code` or `ExternalCodeLib`; odmlib cannot express an `xs:choice`, so
-    both are optional. `Association` — the XSD requires exactly two `KeySet`s; odmlib
-    holds them in a list and does not enforce the count.
+- The ODM v2.0 standard is final; odmlib's model of it is still marked Draft. Every
+  element the ODM 2.0 XSD defines is modelled: metadata, AdminData and, since 0.3.0,
+  ClinicalData, ReferenceData and Association (load them with `loader.ClinicalData()` /
+  `loader.ReferenceData()`). The model's divergence from the schema is pinned by
+  `tests/test_odm_2_0_xsd_alignment.py`, and one hand-built document using all 149
+  elements validates and round-trips (`tests/test_odm_2_0_all_elements.py`). Where the
+  spec and the XSD disagree, odmlib follows the XSD (`ODM20_SPEC_ISSUES.md`). What remains:
+  - **Two deliberate approximations**, documented in the class docstrings. Neither is
+    enforced when an element is built; both are caught by `ODMSchemaValidator` and by the
+    opt-in business rules ODM20-X01/X02: `FormalExpression` — the XSD requires exactly
+    one of `Code` or `ExternalCodeLib`; odmlib cannot express an `xs:choice`, so both are
+    optional. `Association` — the XSD requires exactly two `KeySet`s; odmlib holds them
+    in a list and does not enforce the count.
   - **Interleaved children keep their order (0.3.0).** Where the XSD lets two child types
     alternate — `ItemGroupDef`'s `ItemGroupRef`/`ItemRef`, `StudyEventGroupDef`'s
     `StudyEventGroupRef`/`StudyEventRef`, `WorkflowDef`'s `Transition`/`Branching`,
     `ItemGroupData`'s nested `ItemGroupData`/`ItemData` — the two lists share one order.
     Read it with `igd.children("ItemRef", "ItemGroupRef")`. ODM 2.0 JSON keeps one array
-    per type, so a JSON round trip does not carry it.
+    per type, so a JSON round trip does not carry it; set `OrderNumber` on refs whose
+    order matters.
   - **XHTML text (0.3.0).** An `xhtml:div` inside `TranslatedText` is kept as a markup
     string in `TranslatedText.div`; odmlib does not model the XHTML elements inside it.
 

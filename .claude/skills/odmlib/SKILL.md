@@ -44,35 +44,30 @@ object and is broken — use `to_xml_string()`. See
 
 1. Confirm odmlib is available and note the version: `python -c "import odmlib; print(odmlib.__version__)"`. If it is missing, `pip install odmlib`.
 
-   > **This skill describes odmlib 0.2.1 and later.** It lives in the odmlib repository at
+   > **This skill describes odmlib 0.3.0 and later.** It lives in the odmlib repository at
    > `.claude/skills/odmlib/` and is **not** part of the PyPI package — installing odmlib
    > does not install the skill. To install it, copy that directory into a project's
    > `.claude/skills/`, or into `~/.claude/skills/` to make it available everywhere.
-   > 0.2.1 is the single floor for everything below, including all of *Serializing to a
-   > string, not a file*.
-   > On **0.2.0** `to_xml_string()` is merely `ET.tostring(self.to_xml())` and emits **no
-   > `xmlns` at all** — Define-XML output will not re-parse (`ParseError: unbound prefix`)
-   > and ODM output re-loads with `FileOID` intact and **every `Study` silently gone**. If
-   > you are on 0.2.0, upgrade before writing serialization code.
+   > 0.3.0 is the single floor for everything below. On 0.2.x, upgrade first: 0.3.0 has
+   > breaking changes (odmlib exceptions no longer inherit `ValueError`/`TypeError`, and
+   > checks follow the XSD lexical forms more strictly), listed under "Upgrading to 0.3.0"
+   > in odmlib's CHANGELOG.
 
    **Detect capabilities; do not compare version strings.** A version number is the wrong
-   gate here: under PEP 440 a pre-release sorts *below* its release (`0.2.1.dev0 < 0.2.1`),
+   gate here: under PEP 440 a pre-release sorts *below* its release (`0.3.0.dev0 < 0.3.0`),
    the same `.dev` string names a different tree on different days, and a skill copied into
-   `~/.claude/skills/` outlives any venv up- or downgrade. Two lines settle it:
+   `~/.claude/skills/` outlives any venv up- or downgrade. One line settles it:
 
    ```python
-   import inspect
    from odmlib.odm_element import ODMElement
-
-   has_xml_decl  = "xml_declaration" in inspect.signature(ODMElement.to_xml_string).parameters
-   has_to_element = hasattr(ODMElement, "to_element")
+   is_030 = hasattr(ODMElement, "verify_business_rules")   # added in 0.3.0
    ```
 
    Where a comparison is genuinely unavoidable, parse — never compare strings with `>=`:
 
    ```python
    from packaging.version import Version
-   Version(odmlib.__version__) >= Version("0.2.1.dev0")   # admits pre-releases of the floor
+   Version(odmlib.__version__) >= Version("0.3.0.dev0")   # admits pre-releases of the floor
    ```
 
 2. Identify the **standard and version** in play, which picks the *model package*:
@@ -80,7 +75,7 @@ object and is broken — use `to_xml_string()`. See
    | Standard | Model package | Notes |
    |---|---|---|
    | ODM 1.3.2 | `odm_1_3_2` | Default; uses `GlobalVariables` (StudyName/Description/ProtocolName) |
-   | ODM 2.0 (draft) | `odm_2_0` | No `GlobalVariables`; StudyName/ProtocolName are scalar attributes, Description is an object |
+   | ODM 2.0 | `odm_2_0` | No `GlobalVariables`; StudyName/ProtocolName are scalar attributes, Description is an object. The whole XSD is modelled, ClinicalData included; odmlib still marks this model draft |
    | Define-XML 2.1 | `define_2_1` | Adds the `def:` namespace and Define-specific elements |
    | Dataset-JSON 1.1 | `dataset_json_1_1` | One dataset per file; column metadata + row arrays |
    | ARM 1.0 | `arm_1_0` | Analysis Results Metadata, layered on Define-XML |
@@ -90,6 +85,10 @@ object and is broken — use `to_xml_string()`. See
    For what the ODM v2.0 *standard* allows and means (element rules, XSD structure,
    enumerations, 1.3.2 → 2.0 changes, validated examples, and an XSD + OID-reference
    validator), use the **odm-v2** skill alongside this one; this skill covers the library.
+   The ODM v2.0 standard is final; where its prose and its XSD disagree, odmlib follows the
+   XSD, so a value the spec allows can be rejected on load. The odm-v2 skill's
+   `reference/discrepancies.md` lists those conflicts. The one deliberate exception runs
+   the other way: odmlib accepts `Standard/@Name="CDASHIG"`, which the XSD rejects.
 3. Decide which API altitude fits the task (next section).
 4. **Validate** anything you create or modify before treating it as done (see Validation).
 
@@ -104,7 +103,7 @@ same `ODMElement` objects).
 - **Context-manager facade** — `open_odm()` / `open_define()` from `odmlib.context`. Best
   for the common load → modify → save (or read-only) workflow. It auto-detects XML vs JSON
   from the extension and derives the namespace from the model package. **Writing is
-  opt-in** (since 0.2.1): a bare `open_odm("study.xml")` loads read-only and writes nothing
+  opt-in**: a bare `open_odm("study.xml")` loads read-only and writes nothing
   on exit. Enable writing one of two ways — pass `output_file=` to write the result
   somewhere else, or `write_on_exit=True` to update the input file in place. Least code,
   hardest to misuse.
@@ -124,8 +123,8 @@ See `examples/read_modify_write.py` (facade) and `examples/load_with_loader.py` 
   generating a new document, especially when the structure is regular. Add CodeLists inline
   with `add_code_list(OID, Name, DataType, items=[...])` — `{"CodedValue": "M", "Decode":
   "Male"}` makes a CodeListItem, `{"CodedValue": "SYSBP"}` (no Decode) makes an
-  EnumeratedItem (in ODM 2.0, which has none, a CodeListItem with no Decode). From 0.3.0
-  the builder also covers ODM 2.0 metadata — `add_standard`, `add_comment_def`, `add_leaf`,
+  EnumeratedItem (in ODM 2.0, which has none, a CodeListItem with no Decode). The builder
+  also covers ODM 2.0 metadata — `add_standard`, `add_comment_def`, `add_leaf`,
   `with_document_ref`, `add_where_clause_def`, `add_value_list_def`, `with_value_list_ref`,
   `with_where_clause_ref`, `with_origin` (on ItemRef/ItemGroupDef), `with_coding`,
   `with_prompt`, `add_nested_item_group_ref`, … — for `odm_2_0` only; see
@@ -134,7 +133,8 @@ See `examples/read_modify_write.py` (facade) and `examples/load_with_loader.py` 
   `builder.attach(parent, element)` or `attach_to_current(element)`, reaching the active
   parents via `builder.current["mdv" | "item_def" | "form_def" | "study_event_def"]`. The
   builder targets ODM (1.3.2 and 2.0); build Define-XML with direct model construction.
-  `build()` puts children in model order (0.3.0), so call order does not matter.
+  `build()` puts children in model order, so call order does not matter. It does not
+  build ClinicalData, AdminData or study design; construct those from the model classes.
 - **Direct model construction** — instantiate model classes (`ODM.ODM(...)`,
   `ODM.Study(OID=...)`, …) and assign/append children yourself. Use when you need full
   control, are building Define-XML or an unusual structure, or are creating a proprietary
@@ -150,8 +150,10 @@ builder) and `examples/define_roundtrip.py`.
   top-level `odmlib` namespace). The v1.1 wire format is **NDJSON** — write with
   `ds.write_ndjson(path)` and read with `DatasetJSON.read_ndjson(path)` (`write_json` /
   `from_dict` handle plain JSON too). To turn a Define-XML document into tabular datasets,
-  `DefineFlattener(odm).flatten_all()` returns named `DatasetJSON` datasets and
-  `.write_all(dir)` writes them. See `references/dataset-json.md` and
+  `DefineFlattener(odm).flatten_all()` returns 14 named `DatasetJSON` datasets (11 core
+  tables plus the `aliases`, `origins` and `subclasses` extensions) and `.write_all(dir)`
+  writes them; `DefineBuilder(datasets).build()` rebuilds the Define-XML, losslessly when
+  the extensions are present. See `references/dataset-json.md` and
   `examples/dataset_json_roundtrip.py`.
 
 ## The two load idioms, side by side
@@ -195,12 +197,38 @@ mdv = define.Study.MetaDataVersion        # Define/ARM: SINGLE objects — no [0
 print(len(mdv.ItemGroupDef), len(mdv.ItemDef))
 ```
 
+**ODM 2.0 clinical data** loads with the metadata (strictly — a defect in it fails the
+load), or on its own with `loader.ClinicalData(idx=0)` / `loader.ReferenceData(idx=0)`.
+Its shape is not 1.3.2's: there is no `FormData` (a `StudyEventData` holds `ItemGroupData`
+directly), `ItemGroupData` can nest `ItemGroupData`, and values are `Value` children, not an
+`ItemData/@Value` attribute:
+
+```python
+def items(group):                                    # ItemGroupData nests ItemGroupData
+    for child in group.children("ItemGroupData", "ItemData"):   # document order
+        if type(child).__name__ == "ItemGroupData":
+            yield from items(child)
+        else:
+            yield child
+
+loader = LD.ODMLoader(OL.XMLODMLoader(model_package="odm_2_0"))
+loader.open_odm_document("data.xml")
+for subject in loader.ClinicalData():                # ClinicalData -> SubjectData
+    for event in subject:                            # -> StudyEventData
+        for group in event:                          # -> ItemGroupData (a form)
+            for item in items(group):
+                print(subject.SubjectKey, item.ItemOID,
+                      [v._content for v in item.Value] or item.IsNull)
+```
+
+The containers iterate one level down and are always truthy. Build clinical data from the
+model classes (the builder does not); `references/models.md` has the shapes.
+
 ## Validation discipline — make it the default, not an afterthought
 
 Treat a generated or modified document as unfinished until it validates. odmlib gives one
-unified entry point, `ODMElement.validate()`, that runs up to three independent checks
-(0.3.0 adds a fourth, opt-in one: `rule_checker=`, the ODM v2.0 business rules).
-`collect_errors=True` returns **every** problem all three layers can find, in one pass:
+unified entry point, `ODMElement.validate()`, that runs up to four independent checks.
+`collect_errors=True` returns **every** problem each layer can find, in one pass:
 
 ```python
 from odmlib import create_oid_checker
@@ -217,7 +245,7 @@ if errors:
         print(e)            # rich messages carry element_path + a fix hint
 ```
 
-What the three layers catch, and what each contributes to the list:
+What the layers catch, and what each contributes to the list:
 
 - **Element order** (`verify_order`, always run) — children declared in the wrong sequence.
   One error per misordered element; the walk recurses into a misordered element's children,
@@ -228,6 +256,14 @@ What the three layers catch, and what each contributes to the list:
 - **Conformance** (`conformance_checker`) — missing required attributes, invalid value-set
   values, wrong types, against a Cerberus schema generated from the model. One error per
   failing field, each carrying a dotted `field_path` like `"ItemGroupDef.0.Name"`.
+- **Business rules** (`rule_checker`, opt-in) — spec rules the XSD cannot express. For ODM
+  2.0: a repeat key exactly when the ItemGroupDef repeats, no `Value` with `IsNull="Yes"`,
+  one of `Code`/`ExternalCodeLib`, exactly two `KeySet`s, a consistent SubClass hierarchy,
+  and more; for Define-XML 2.1, the SubClass hierarchy. One `OdmlibBusinessRuleError` per
+  error finding; warning findings are issued as `OdmlibBusinessRuleWarning`. Loading never
+  runs them. `create_rule_checker("odm_2_0")` or `("define_2_1")`; see
+  `references/validation.md`. The 225 published Define-XML conformance rules are not in
+  odmlib — they belong to tools built on it (defineutils' `defineconform`).
 
 So `validate(collect_errors=True)` is both a gate *and* a report: a document with five
 dangling OID references returns five `OdmlibOIDError`s. Because the count is unbounded,
@@ -245,8 +281,7 @@ Two things to know when relying on this:
   inside each layer, not by truncating afterwards — and a final `OdmlibErrorLimitError` is
   appended, so the list holds at most `N + 1` entries. Useful on badly broken documents.
 - **A checker without the collecting protocol does not enumerate.** A custom checker of
-  that kind (or, in 0.2.x, the manual `rules/oid_ref.py` `OIDRef` classes, removed in
-  0.3.0) contributes at most one error for the whole OID layer. Use
+  that kind contributes at most one error for the whole OID layer. Use
   `create_oid_checker(...)` to get full reporting; `is_collecting_checker(checker)` tells
   you which kind you have.
 
@@ -330,7 +365,11 @@ created, and the API rewards it differently:
   `define.Study[0]` raises. (Repeating children inside an MDV — `ItemGroupDef`, `ItemDef`,
   `CodeList` — are lists in every model.)
 - **Locate an element by OID with `find`.** `mdv.find("ItemDef", "OID", "IT.AGE")` returns the
-  first match (or `find_by("ItemDef", OID="IT.AGE")`). Don't loop by hand.
+  first match (or `find_by("ItemDef", OID="IT.AGE")`). Don't loop by hand. The value may be a
+  compiled pattern, which must match the whole value
+  (`find_all("ItemDef", "OID", re.compile(r"IT\.AE\..+"))`), or a predicate
+  (`find_all("ItemDef", "Length", lambda v: v and v > 8)`). These search **direct children
+  only**, not the subtree.
 - **`loader.MetaDataVersion()` returns one object, not a list** (the first by default; pass
   an index for others). This trips people who expect a collection.
 - **ODM 1.3.2 ≠ ODM 2.0 study shape.** 1.3.2 wraps study identity in `GlobalVariables`; 2.0
@@ -345,15 +384,17 @@ created, and the API rewards it differently:
   mode `validate()` warns (`OdmlibWarning`) when handed a checker that still holds state,
   so you get a nudge rather than a wall of bogus duplicates.
 - **Catch `odmlib` exceptions, not bare `ValueError`/`TypeError`.** Use `OdmlibError` (or a
-  specific subclass like `OdmlibOIDError`, `OdmlibConformanceError`). Since 0.3.0 they do
-  not inherit `ValueError`/`TypeError`, so `except ValueError` no longer catches them; in
-  0.2.x it still did. `except OdmlibError` works in both.
+  specific subclass like `OdmlibOIDError`, `OdmlibConformanceError`). They do not inherit
+  `ValueError`/`TypeError`, so `except ValueError` does not catch them.
+- **`SubClass` never nests.** In Define-XML 2.1 and ODM 2.0 a multi-level class hierarchy
+  is flat `SubClass` elements linked by `ParentClass`; one without `ParentClass` sits under
+  the `Class`. Read it with `klass.subclass_tree()` or `subclass.parent_chain(klass)`.
 
 ### Serializing to a string, not a file
 
 > **Read `references/api-reference.md` → *Serialization details* before writing serialization
 > code.** It carries the exact signatures, the `to_element()` re-serialization caveat, and the
-> `ns_registry` binding helpers. Needs odmlib **0.2.1** — see the version floor in *First steps*.
+> `ns_registry` binding helpers.
 
 `to_xml_string()` is the string path, and it is the *only* one that carries its own namespace
 declarations. It works on **any** element, not just the document root, and it declares the
@@ -456,8 +497,8 @@ first run:
   singleton to *ODM 1.3.2 only* before every test — which means a test that needs a
   version-dependent prefix such as `def:` must re-register it in `setUp` (see
   `tests/test_odm_loader_define_string.py`). A Define test that passes alone and fails in
-  the suite is almost always this. (Since 0.3.0 `xs:` and `xlink:` are declared
-  automatically when missing; on 0.2.x register them too.)
+  the suite is almost always this. (`xs:` and `xlink:` are declared automatically when
+  missing.)
 - **Probes must tolerate empty collections.** The failure modes worth testing for produce
   *structurally valid but empty* documents — a string that lost its namespaces re-loads with
   `FileOID` intact and `Study` empty. A test that asserts on `odm.Study[0]` then raises
@@ -470,10 +511,11 @@ first run:
 2. Choose the altitude (facade vs loader; builder vs raw) for the task.
 3. Build or load the object tree with odmlib — never raw markup.
 4. Make the change against the objects.
-5. `validate(collect_errors=True, oid_checker=..., conformance_checker=...)`; fix and
-   **re-run until clean** — one pass now lists every defect, but fixing one can expose
+5. `validate(collect_errors=True, oid_checker=..., conformance_checker=...)` — for ODM 2.0
+   and Define-XML 2.1 add `rule_checker=create_rule_checker(...)`; fix and
+   **re-run until clean** — one pass lists every defect, but fixing one can expose
    another, so a clean run is still the signal. Pass a **fresh** `create_oid_checker(...)`
-   on every iteration (or `checker.reset()`).
+   on every iteration (or `checker.reset()`); a rule checker can be reused.
 6. Serialize with `write_xml(...)` / `write_json(...)` (or let the facade save on exit).
 7. When it matters (submissions, handoffs), also run XSD validation.
 
@@ -482,13 +524,15 @@ first run:
 Read these as needed — they hold the detail that does not belong in the workflow above.
 
 - `references/api-reference.md` — the public API surface: imports, the facade, `ODMBuilder`
-  methods, the loader classes, `ODMElement` methods (`find`/`find_by`/`write_*`/`verify_*`/
-  `validate`), the serialization methods and the namespace-binding helpers, the exception
-  hierarchy, and validation modes. Start here when you need an exact name or signature.
+  methods, the loader classes (including the ClinicalData accessors), `ODMElement` methods
+  (`find`/`find_by`/`children`/`write_*`/`verify_*`/`validate`), the serialization methods
+  and the namespace-binding helpers, the business-rule checker, the exception hierarchy, and
+  validation modes. Start here when you need an exact name or signature.
 - `references/models.md` — the model packages and their key classes, the ODM 1.3.2 vs 2.0
-  structural differences, namespace URIs, and version-specific notes.
-- `references/validation.md` — the full validation story: conformance vs OID vs order vs XSD,
-  the `ErrorCollector`, permissive `ValidationMode` flags, and how to validate extensions.
+  structural differences (forms, clinical data), the SubClass hierarchy, namespace URIs.
+- `references/validation.md` — the full validation story: order vs OID vs conformance vs
+  business rules vs XSD, the `ErrorCollector`, permissive `ValidationMode` flags, and how to
+  validate extensions.
 - `references/dataset-json.md` — Dataset-JSON 1.1 specifics and the conversion helpers.
 
 Runnable, self-contained examples live in `examples/` — each one executes against an
@@ -500,7 +544,7 @@ Copy an example out or run it from a writable directory; nothing is written besi
 script. Read them for working idioms;
 run them to confirm behavior in the current environment. They cover: creating ODM (builder
 + raw, with a CodeList and bundled-schema XSD check), building ODM 2.0 CRF metadata with the
-builder's 0.3.0 methods (`build_odm_v2.py`), read-modify-write via the facade, the
+builder's ODM 2.0 methods (`build_odm_v2.py`), read-modify-write via the facade, the
 explicit loader (including `to_xml_string()` round-tripping, its byte relationship to
 `write_xml()`, and the `ET.tostring(obj.to_xml())` anti-pattern), validation (a caught
 dangling OID reference, and a demonstration that

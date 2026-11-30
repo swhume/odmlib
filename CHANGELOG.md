@@ -632,6 +632,56 @@ loads it.
   new method and passes the OID and rule checks, plus the model guards, prerequisite
   errors, the fixes, calls in any order, scope resets and OID collisions.
 
+### Changed — documentation and the Claude Code skill for 0.3.0 (0.3.0 plan, P7.1, P7.2)
+
+- **The skill documents odmlib 0.3.0 and later.** Its version notes for 0.2.x are gone,
+  and the capability check tests for `verify_business_rules`.
+  - **New coverage:** ODM 2.0 ClinicalData, ReferenceData and Association, and the
+    `loader.ClinicalData()`/`ReferenceData()` accessors; the business-rule checker
+    (`references/validation.md` and `api-reference.md`); `find*` patterns and
+    predicates; the SubClass hierarchy helpers; the 14 `DefineFlattener` datasets; the
+    ODMBuilder's ODM 2.0 methods.
+  - **Corrected:**
+    - ODM 2.0 is no longer called a draft standard; odmlib's model is what is marked Draft;
+    - the ODM 2.0 form description: a form is an `ItemGroupDef Type="Form"` referenced from
+      `StudyEventDef`;
+    - removed the `OIDRef` notes and the 0.2.x `ValueError`/`TypeError` exception bases;
+    - `DefineBuilder` rebuilds Define-XML from datasets rather than "assembling" it.
+  - **Spec conflicts:** the skill points to the odm-v2 skill's `reference/discrepancies.md`
+    for values the spec allows but odmlib rejects.
+  - `tests/test_skill_contract.py` pins the new signatures: `verify_business_rules`,
+    `create_rule_checker`, `BusinessRuleChecker`, the ClinicalData accessors, the SubClass
+    helpers and the ODM 2.0 builder methods. It also checks the four new top-level
+    exports.
+- **Guides:**
+  - "Reading ODM 2.0 Clinical Data" (`reading_documents`) and "Creating ODM 2.0 Clinical
+    Data" (`creating_documents`);
+  - "Business Rules (opt-in)" (`validation`);
+  - JSON round trips and the advice to set `OrderNumber` on interleaved refs
+    (`creating_documents`, `reading_documents`);
+  - a PyInstaller note (`getting_started`);
+  - ODM 2.0 wording, forms and clinical data in `model_reference`. The builder guide came
+    with P6.3.
+- **README:** a business-rules section; the ODM 2.0 builder methods; Known Limitations
+  says `FormalExpression` and `Association` are covered by rules ODM20-X01/X02, and to
+  set `OrderNumber` for JSON. ODM 2.0 stays **Draft** in the supported-standards table,
+  which now says that the status is odmlib's model, not the standard.
+- **CLAUDE.md:** ODM 2.0 wording, OID checker notes, Known Limitations (the
+  `RangeCheck` choice, JSON interleaving, builder scope, spec vs XSD), and the gate-2
+  test.
+- **`ODM_XSD_ALIGNMENT.md`:** closure notes. The data layer is modelled; the `xs:choice`
+  waiver is now checked by ODM20-X01; `xhtml:div` and the namespace core defects are
+  resolved; the carry-over classes were removed; string-sniffed OID detection is
+  deferred to v0.4.0.
+
+### Added — acceptance gate 2: one document with every ODM 2.0 element
+
+- `tests/test_odm_2_0_all_elements.py` builds one ODM 2.0 document in which each of the
+  149 model classes occurs. It checks that the document validates against the bundled
+  XSD, round-trips through XML (byte for byte) and JSON, and passes `validate()` with the
+  OID checker and the business rules, with no findings or skips. Building it found no
+  model defects.
+
 ## [0.2.1] - 2026-08-27
 
 ### Added — Claude Code skill

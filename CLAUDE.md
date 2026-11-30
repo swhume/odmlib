@@ -10,7 +10,7 @@ XML and JSON serialization support.
 
 **Supported Standards:**
 - ODM 1.3.2 (`odmlib.odm_1_3_2`)
-- ODM 2.0 (draft) (`odmlib.odm_2_0`)
+- ODM 2.0 (`odmlib.odm_2_0`; the standard is final, odmlib's model is still marked Draft)
 - Define-XML 2.0 (`odmlib.define_2_0`)
 - Define-XML 2.1 (`odmlib.define_2_1`)
 - Dataset-XML 1.0.1 (`odmlib.dataset_1_0_1`)
@@ -251,6 +251,12 @@ overrides in `oid_generator_config.py`. It defines:
 - `def_ref`: Reverse mapping for checking unreferenced definitions
 - `skip_attr` / `skip_elem`: Elements excluded from validation
 
+An OID checker is single-use per document: it accumulates OIDs, so a second pass reports
+every OID as a duplicate (call `reset()`, or build a new one). A business-rule checker,
+by contrast, resets itself on every run. Reference detection is still string sniffing
+(`"OID" in attr`, plus `leafID`/`LeafID`/`ArchiveLocationID`) in `odm_element.py`;
+replacing it with descriptor-based detection is deferred to v0.4.0.
+
 The manual `rules/oid_ref.py` `OIDRef` classes were removed in 0.3.0;
 `tests/test_oid_generator.py` keeps their `ref_def` tables as a frozen snapshot.
 
@@ -259,7 +265,7 @@ unreferenced. A data-only ClinicalData file (metadata in an earlier file) can pa
 `extra_skip_attrs=oid_generator_config.ODM_20_DATA_ONLY_SKIP_ATTRS`; references into
 AdminData are still checked.
 
-The checker also has `ref_def_any_of` (0.3.0) for references that may point at several
+The checker also has `ref_def_any_of` for references that may point at several
 element types — ODM 2.0's workflow and timing references (`StartOID`, `SourceOID`, `TargetOID`, `EndOID`, `StructuralElementOID`,
 `PredecessorOID`, `SuccessorOID`), from `_REF_DEF_ANY_OF`. The target sets follow the ODM
 v2.0 spec as transcribed in the cdisc-org/DataExchange-ODM-LinkML model; for ODM 2.0 only
@@ -373,11 +379,17 @@ lists. ODM 2.0 JSON keeps one array per type, so it does not carry the interleav
 ### ODM 1.3.2 vs 2.0
 
 ODM v2.0 changes:
-- Flatter structure: `StudyEventDef` contains `ItemGroupRef` directly (no `FormDef`/`FormRef`)
-- New elements: `WorkflowRef`, `WorkflowDef`
+- Flatter structure: `StudyEventDef` contains `ItemGroupRef` directly (no `FormDef`/`FormRef`).
+  A form is an `ItemGroupDef` with `Type="Form"`; its sections are ItemGroupDefs referenced
+  from inside it. No `BasicDefinitions`/`MeasurementUnit`: `ItemRef/@UnitsItemOID`.
+- New elements: `WorkflowRef`, `WorkflowDef`, the `Protocol` study-design subtree
 - Different namespace URI: `http://www.cdisc.org/ns/odm/v2.0`
-- The ODM v2.0 standard is complete, but the JSON implementation is still draft. 
-- The ODM v2.0 odmlib model is still draft.
+- The ODM v2.0 standard is final. What is still draft is the spec's JSON representation
+  and odmlib's model (README "Draft"); moving the README to Stable is the maintainer's
+  call against the 0.3.0 acceptance gates. Do not call the *standard* a draft.
+- `tests/test_odm_2_0_all_elements.py` (acceptance gate 2) builds one document using all
+  149 classes and checks XSD validity, XML/JSON round trips, OIDs and business rules. A
+  new ODM 2.0 class must appear in it, or `test_uses_all_149_classes` fails.
 - `TranslatedText.div` (`T.XHTMLDiv`, `xhtml.py`) holds an `xhtml:div` child as a
   self-contained markup string; `ODMMeta` lists such descriptors in `_markup`, which are
   stored like attributes but written as a child after `_content`.
@@ -489,6 +501,18 @@ To create proprietary extensions:
 - **No ds:Signature support:** Digital signatures not implemented
 - **Single MetaDataVersion:** Loaders return first MDV by default; use `idx` parameter for others
 - **Order of declaration matters:** Elements must be declared in the order they appear in ODM spec
+- **`xs:choice` and exact counts are not expressible** in descriptors. ODM 2.0
+  `FormalExpression` (`Code` | `ExternalCodeLib`) and `Association` (exactly two
+  `KeySet`s) are covered by business rules ODM20-X01/X02 and by the XSD. ODM 2.0
+  `RangeCheck` (`CheckValue+` | `MethodSignature?, FormalExpression+`) has the same kind
+  of choice and no rule yet: only the XSD catches it.
+- **ODM 2.0 JSON loses interleaving:** one array per type, so interleaved children come
+  back in model order. Set `OrderNumber`; the P3 normalizer (N4) forgives exactly this.
+- **ODMBuilder:** `odm_1_3_2` and `odm_2_0` only; no builders for ClinicalData, AdminData
+  or study design (D8). Build those, and Define-XML, with the model classes.
+- **Spec vs XSD:** odmlib follows the ODM 2.0 XSD where the spec prose disagrees, with one
+  deliberate exception (`Standard/@Name="CDASHIG"`). `ODM20_SPEC_ISSUES.md` records each
+  conflict.
 
 ## Testing Conventions
 

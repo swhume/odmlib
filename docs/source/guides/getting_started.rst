@@ -18,6 +18,19 @@ For development (editable install with all dev tools)::
     cd odmlib
     pip install -e ".[dev]"
 
+Freezing an application with PyInstaller
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+odmlib ships a PyInstaller hook (from 0.3.0) that PyInstaller finds through an entry
+point, so a plain ``pyinstaller app.py``, onefile or onedir, bundles what odmlib needs at
+run time: the value sets, the bundled XSD schemas, and the model modules the loaders
+import by name (``importlib.import_module(f"odmlib.{model_package}.model")``), which
+PyInstaller's static analysis cannot see.
+
+With odmlib 0.2.x, pass both flags; collecting the data alone is not enough::
+
+    pyinstaller --collect-data odmlib --collect-submodules odmlib app.py
+
 Supported Standards
 -------------------
 
@@ -51,6 +64,10 @@ Supported Standards
    * - Dataset-JSON 1.1
      - ``odmlib.dataset_json_1_1``
      - Stable
+
+The status is that of odmlib's model, not of the standard. The ODM 2.0 standard is
+final, and odmlib models every element of its XSD, ClinicalData included; the model is
+still marked Draft, as is the standard's JSON representation.
 
 Quick Start
 -----------
@@ -149,5 +166,6 @@ Next Steps
 
 * :doc:`reading_documents` -- Load and navigate existing ODM documents
 * :doc:`creating_documents` -- Build ODM documents from scratch
-* :doc:`validation` -- Validate ODM documents
+* :doc:`builder` -- Build ODM 1.3.2 and 2.0 documents with ``ODMBuilder``
+* :doc:`validation` -- Validate ODM documents, including the opt-in business rules
 * :doc:`model_reference` -- Understand the supported models and standards

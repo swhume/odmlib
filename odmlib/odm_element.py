@@ -17,7 +17,11 @@ import odmlib.typed as T
 import odmlib.ns_registry as NS
 import odmlib.oid_index as IDX
 from collections import OrderedDict
+from decimal import Decimal
 import json
+import math
+import re
+import sys
 import warnings
 import xml.etree.ElementTree as ET
 from odmlib.exceptions import (
@@ -27,12 +31,46 @@ from odmlib.exceptions import (
     OdmlibConformanceError,
     OdmlibElementOrderError,
     OdmlibErrorLimitError,
+    OdmlibSerializationError,
     OdmlibWarning,
     ErrorCollector,
     is_collecting_checker,
     _ErrorLimitReached,
 )
 import odmlib.mode as _mode
+import odmlib.interleave as IL
+import odmlib.xhtml as XH
+
+# xsi:* attributes are allowed on any element of an XSD-validated document
+_XSI_NS = "http://www.w3.org/2001/XMLSchema-instance"
+_XML_NS = "http://www.w3.org/XML/1998/namespace"
+
+
+def _attribute_namespace_uris(cls: type, prefix: str) -> set:
+    """The URIs an attribute declared with namespace *prefix* on *cls* may carry.
+
+    ``"odm"``, the default, means an unqualified attribute, which has no namespace.
+    For any other prefix the URI comes from the model the class belongs to (its
+    ``AUXILIARY_NAMESPACES``), the fixed bindings odmlib knows, and the registry. The
+    model's own binding is what matters: it is right even when another document has
+    since rebound the prefix in the shared registry (Define-XML 2.0 after 2.1).
+    """
+    if prefix == "odm":
+        return set()
+    uris = set()
+    if prefix == "xml":
+        uris.add(_XML_NS)
+    fixed = NS.FIXED_PREFIX_URIS.get(prefix)
+    if fixed:
+        uris.add(fixed)
+    module = sys.modules.get(cls.__module__)
+    model_uri = getattr(module, "AUXILIARY_NAMESPACES", {}).get(prefix)
+    if model_uri:
+        uris.add(model_uri)
+    registered = NS.NamespaceRegistry().namespaces.get(prefix)
+    if registered:
+        uris.add(registered)
+    return uris
 
 
 # ---------------------------------------------------------------------------
@@ -93,6 +131,16 @@ def _run_validation_layer(collector, layer):
             return
 
 
+def _collapse_groups(names, group_of):
+    """Replace each interleaved-group member name by its group, merging neighbours."""
+    collapsed = []
+    for name in names:
+        slot = group_of.get(name, name)
+        if not collapsed or collapsed[-1] != slot:
+            collapsed.append(slot)
+    return collapsed
+
+
 def _warn_if_checker_dirty(oid_checker):
     """Warn when an OID checker still holds state from a previous run."""
     if getattr(oid_checker, "oid", None) or getattr(oid_checker, "unique_oids", None):
@@ -105,6 +153,36 @@ def _warn_if_checker_dirty(oid_checker):
         )
 
 
+def _value_matches(stored: Any, wanted: Any) -> bool:
+    """The comparison behind :meth:`ODMElement.find`, ``find_all`` and ``find_by``.
+
+    * a compiled ``re.Pattern`` must match the *whole* of ``str(stored)``; an unset
+      attribute (``None``) never matches;
+    * a callable that is not a ``str`` or a class is called with the stored value
+      (``None`` when unset) and matches when it returns something truthy;
+    * anything else, including a plain string, is compared with ``==``, so regex
+      metacharacters in a string have no special meaning.
+    """
+    if isinstance(wanted, re.Pattern):
+        return stored is not None and wanted.fullmatch(str(stored)) is not None
+    if callable(wanted) and not isinstance(wanted, (str, type)):
+        return bool(wanted(stored))
+    return bool(stored == wanted)
+
+
+def _attribute_text(value: Any) -> str:
+    """Return the XML lexical form of an attribute value.
+
+    Floats are written as ``xs:decimal``, with no exponent: ``str(1e-07)`` is
+    ``"1e-07"``, which the ``xs:decimal`` attributes odmlib stores as floats (``Rank``,
+    the ODM 2.0 ``GeoPosition`` coordinates) do not allow. ``repr`` gives the shortest
+    string that round-trips, so no digits are invented.
+    """
+    if isinstance(value, float) and math.isfinite(value):
+        return format(Decimal(repr(value)), "f")
+    return str(value)
+
+
 class ODMMeta(type):
     """Metaclass for all ODM element classes.
 
@@ -114,7 +192,17 @@ class ODMMeta(type):
     - Separate XML attributes (``_attrs``) from child elements (``_elems``)
     - Track non-default namespace prefixes (``_attr_ns``)
     - Build the ``_fields`` list of all declared properties
+    - Record interleaved repeating groups (``_groups``: group name -> member
+      names; ``_group_of``: member name -> group name) from ``ODMListObject``
+      descriptors declared with ``group=``
+    - Record markup descriptors (``_markup``), which are stored like attributes
+      but serialized as child elements
     - Set the default ``namespace`` to "odm" if not specified
+    - Resolve the :class:`~odmlib.typed.SELF` sentinel on child descriptors to
+      the class being created (a recursive element such as ODM 2.0 ``ItemGroupData``)
+    - Reject a descriptor *class* assigned where an instance belongs
+      (``Context = T.String`` instead of ``T.String()``), which would otherwise
+      be silently ignored and leave the field unvalidated and unserialized
     """
 
     @classmethod
@@ -170,6 +258,13 @@ class ODMMeta(type):
         clsdict["_attrs"] = attrs
         clsdict["_attr_ns"] = attr_ns
         for key, val in clsdict.items():
+            if isinstance(val, type) and issubclass(val, DESC.Descriptor):
+                raise OdmlibTypeError(
+                    f"{clsname}.{key} is the descriptor class {val.__name__}, not an instance",
+                    attribute=key,
+                    element_type=clsname,
+                    hint=f"did you mean {key} = T.{val.__name__}()?",
+                )
             if isinstance(val, (T.ODMObject, T.ODMListObject)):
                 if key in fields:
                     fields.remove(key)
@@ -189,12 +284,27 @@ class ODMMeta(type):
                 else:
                     attr_ns.pop(key, None)
 
+        # repeating groups whose members interleave (see odmlib.interleave), and
+        # markup descriptors, which are stored like attributes but written as children
+        groups = {}
+        for key, val in elems.items():
+            group = getattr(val, "group", None)
+            if group is not None:
+                groups.setdefault(group, []).append(key)
+        clsdict["_groups"] = {group: tuple(names) for group, names in groups.items()}
+        clsdict["_group_of"] = {name: group for group, names in groups.items() for name in names}
+        clsdict["_markup"] = tuple(key for key, val in attrs.items() if getattr(val, "is_markup", False))
+
         # the default class namespace is odm (merged subclasses inherit theirs)
         if "namespace" not in clsdict:
             if not (merge_fields and any(hasattr(base, "namespace") for base in bases)):
                 clsdict["namespace"] = "odm"
 
         clsobj = super().__new__(cls, clsname, bases, dict(clsdict))
+        # a recursive child names the class being defined via the T.SELF sentinel
+        for val in elems.values():
+            if val.element_class is T.SELF:
+                val.element_class = val.obj_type = clsobj
         return clsobj
 
 
@@ -257,7 +367,19 @@ class ODMElement(metaclass=ODMMeta):
         - :meth:`find` -- find first child element by attribute value
         - :meth:`find_all` -- find all matching child elements
         - :meth:`find_by` -- find by multiple attribute criteria
+        - :meth:`children` -- child elements in serialization (document) order
     """
+
+    # Built for every class by ODMMeta; declared here (annotations only, no values)
+    # so type checkers know them. An annotation creates no class attribute.
+    _fields: List[str]
+    _elems: dict
+    _attrs: dict
+    _attr_ns: dict
+    _groups: dict
+    _group_of: dict
+    _markup: tuple
+    namespace: str
 
     def __init__(self, **kwargs: Any) -> None:
         """Initialize an ODM element with keyword arguments.
@@ -273,10 +395,29 @@ class ODMElement(metaclass=ODMMeta):
         Raises:
             OdmlibTypeError: If an unknown keyword argument is provided.
             OdmlibRequiredAttributeError: If a required attribute is missing.
+
+        .. versionchanged:: 0.3.0
+           An ``xsi:*`` attribute (``{http://www.w3.org/2001/XMLSchema-instance}...``)
+           the class does not model is ignored instead of raising: XML Schema allows
+           those attributes on any element. A modelled one, such as ``ODM``'s
+           ``schemaLocation``, is still set.
+
+        .. versionchanged:: 0.3.0
+           A namespaced attribute (Clark notation, ``{uri}name``, as the XML loaders
+           pass it) is set only when the class declares ``name`` in that namespace
+           (``xml:lang``, ``def:Structure``). Any other one is ignored with an
+           :class:`~odmlib.exceptions.OdmlibWarning`. It used to be reduced to its
+           local name, so a foreign ``{urn:vendor}Context`` overwrote the element's
+           own ``Context``, and an unmodelled one failed the load.
         """
         for name, val in kwargs.items():
-            if name not in self._fields and name not in self.__class__.__dict__:
-                # strip out non-default elementtree namespaces from the XML to work with just the name e.g. xml:lang
+            if name.startswith("{") and "}" in name:
+                # a namespaced attribute from the XML loaders, e.g. {...XML/1998/namespace}lang
+                field = self._namespaced_attribute(name)
+                if field is None:
+                    continue
+                name = field
+            elif name not in self._fields and name not in self.__class__.__dict__:
                 if "}" in name:
                     name = name[name.find('}') + 1:]
                 else:
@@ -299,6 +440,28 @@ class ODMElement(metaclass=ODMMeta):
                         element_type=self.__class__.__name__,
                         hint=f"Attribute '{attr}' is required when constructing {self.__class__.__name__}",
                     )
+
+    def _namespaced_attribute(self, clark_name: str) -> Optional[str]:
+        """Map a ``{uri}name`` attribute to the field it sets, or None to ignore it.
+
+        The field is ``name`` only when this class declares an attribute of that name
+        in a namespace bound to ``uri``. An unmodelled ``xsi:*`` attribute is dropped
+        silently (XML Schema allows those on any element); anything else is dropped
+        with an :class:`~odmlib.exceptions.OdmlibWarning`.
+        """
+        uri, local = clark_name[1:].split("}", 1)
+        descriptor = self._attrs.get(local)
+        if descriptor is not None and uri in _attribute_namespace_uris(type(self), descriptor.namespace):
+            return local
+        if uri == _XSI_NS:
+            return None
+        warnings.warn(
+            f"{self.__class__.__name__}: ignored the attribute {{{uri}}}{local}, which is "
+            f"in a namespace this class does not model for it",
+            OdmlibWarning,
+            stacklevel=3,
+        )
+        return None
 
     def __setattr__(self, key, value):
         """Set an attribute, validating it belongs to this class.
@@ -362,6 +525,10 @@ class ODMElement(metaclass=ODMMeta):
 
         Optional children that were never assigned are silently skipped.
 
+        The members of an interleaved repeating group (e.g. an ODM 2.0
+        ``ItemGroupDef``'s ``ItemGroupRef``/``ItemRef``) are written in their shared
+        document order rather than one list after the other; see :meth:`children`.
+
         :param parent_elem: (obj) Element that is the parent of the element to be created
         :param top_elem: (obj) Topmost element that has been created
         :return: top_elem: (obj) Topmost element created during the recursive calls
@@ -369,12 +536,13 @@ class ODMElement(metaclass=ODMMeta):
         # create attributes
         attrs = {}
         for attr, obj in self.__dict__.items():
-            if not isinstance(obj, (ODMElement, list)) and attr != "_content" and obj is not None:
+            if not isinstance(obj, (ODMElement, list)) and attr != "_content" and obj is not None \
+                    and attr not in self._markup:
                 # add namespace if not the default namespace
                 if attr in self.__class__.__dict__["_attr_ns"]:
-                    attrs[self.__class__.__dict__["_attr_ns"][attr] + ":" + attr] = str(obj)
+                    attrs[self.__class__.__dict__["_attr_ns"][attr] + ":" + attr] = _attribute_text(obj)
                 else:
-                    attrs[attr] = str(obj)
+                    attrs[attr] = _attribute_text(obj)
 
         # create element
         if isinstance(parent_elem, ET.Element):
@@ -385,16 +553,67 @@ class ODMElement(metaclass=ODMMeta):
         # add text to element if it exists
         if "_content" in self.__dict__:
             odm_elem.text = self.__dict__["_content"]
+        # markup (an xhtml:div) follows the text, as in the mixed content it came from
+        for name in self._markup:
+            markup = self.__dict__.get(name)
+            if isinstance(markup, str):
+                try:
+                    odm_elem.append(XH.to_literal(XH.parse_fragment(markup)))
+                except ValueError as ex:
+                    # only reachable for markup stored unchecked in permissive mode
+                    raise OdmlibSerializationError(
+                        f"Cannot write {self.__class__.__name__}.{name}: {ex}") from ex
         # emit children in model declaration order (driven by _elems), not __dict__ insertion order,
         # so the schema's required element ordering is preserved regardless of how the user assigned attributes.
-        for name in self._elems:
-            obj = self.__dict__.get(name)
-            if isinstance(obj, list) and obj:
-                for o in obj:
-                    o.to_xml(odm_elem, top_elem)
-            elif isinstance(obj, ODMElement) and not DESC.is_pristine_auto_created(obj):
-                obj.to_xml(odm_elem, top_elem)
+        for _, child in self._iter_children():
+            child.to_xml(odm_elem, top_elem)
         return top_elem
+
+    def _iter_children(self):
+        """Yield ``(name, child)`` for every child element, in serialization order.
+
+        Children follow model declaration order (``_elems``); the members of an
+        interleaved repeating group come out together, in their shared order. Unset
+        children, and auto-created ones that were never populated, are skipped.
+        """
+        done = set()
+        for name in self._elems:
+            group = self._group_of.get(name)
+            if group is not None:
+                if group not in done:
+                    done.add(group)
+                    yield from IL.ordered_members(self, self._groups[group])
+                continue
+            obj = self.__dict__.get(name)
+            if isinstance(obj, list):
+                for o in obj:
+                    yield name, o
+            elif isinstance(obj, ODMElement) and not DESC.is_pristine_auto_created(obj):
+                yield name, obj
+
+    def children(self, *names: str) -> List[ODMElement]:
+        """Return this element's child elements in the order they are written to XML.
+
+        Children follow the model's declaration order, which is the XSD sequence order.
+        Where the XSD lets two child types interleave in one repeating group -- ODM 2.0
+        ``ItemGroupDef`` (``ItemGroupRef``/``ItemRef``), ``StudyEventGroupDef``
+        (``StudyEventGroupRef``/``StudyEventRef``) and ``WorkflowDef``
+        (``Transition``/``Branching``) -- their members come out in document order:
+        the order of the source document for a loaded element, then the order in which
+        children were appended. Optional children that were never set are omitted.
+
+        Args:
+            *names: Optional child element names to keep, e.g.
+                ``igd.children("ItemRef", "ItemGroupRef")``. With no names, every child
+                is returned.
+
+        Returns:
+            A new list of child elements. Changing it does not change the element.
+
+        .. versionadded:: 0.3.0
+        """
+        wanted = set(names)
+        return [child for name, child in self._iter_children() if not wanted or name in wanted]
 
     def to_xml_string(self, *, xml_declaration: bool = False) -> str:
         """Convert this element to an XML string.
@@ -469,6 +688,11 @@ class ODMElement(metaclass=ODMMeta):
         transform odmlib object hierarchy into a Python dictionary and return it
 
         :return: dictionary serialization of odmlib hierarchy
+
+        .. versionchanged:: 0.3.0
+           An empty list is omitted, as an unset single child already was. Reading
+           an unset list attribute (``igd.ItemRef``) creates an empty one, which used
+           to appear as ``"ItemRef": []``.
         """
         # Note: namespaces used in the XML serialization are not part of the dictionary or json serializations
         property_dict = {}
@@ -477,7 +701,8 @@ class ODMElement(metaclass=ODMMeta):
                 if not DESC.is_pristine_auto_created(obj):
                     property_dict[attr] = obj.to_dict()                # element
             elif isinstance(obj, list):
-                property_dict[attr] = [o.to_dict() for o in obj]       # list of ELEMENTS
+                if obj:
+                    property_dict[attr] = [o.to_dict() for o in obj]   # list of ELEMENTS
             elif obj is not None:
                 property_dict[attr] = obj                              # attributes
         return property_dict
@@ -509,25 +734,37 @@ class ODMElement(metaclass=ODMMeta):
             return type(self).__name__ + "(" + args + ")"
 
     def find(self, obj_name: str, attr: str, val: Any) -> Optional[ODMElement]:
-        """Return the first odmlib object where attribute ``attr`` equals ``val``.
+        """Return the first odmlib object whose attribute ``attr`` matches ``val``.
 
-        Searches within the child element(s) named ``obj_name`` on this element.
-        For list elements (ODMListObject), returns the first match.
-        For single elements (ODMObject), returns the element if it matches.
+        Searches only the direct child element(s) named ``obj_name`` on this element,
+        not the whole subtree. For list elements (ODMListObject), returns the first
+        match. For single elements (ODMObject), returns the element if it matches.
+
+        ``val`` is compared with ``==``, unless it is a compiled regular expression
+        (it must match the whole value, converted with ``str()``; an unset attribute
+        never matches) or a callable (called with the stored value, ``None`` when
+        unset; truthy means a match)::
+
+            mdv.find("ItemDef", "OID", "IT.AGE")
+            mdv.find("ItemDef", "OID", re.compile(r"IT\\.AE\\..+"))
+            mdv.find("ItemDef", "Length", lambda v: v is not None and v > 8)
 
         :param obj_name: text name of the ODM Element (case sensitive)
         :param attr: text name of the ODM Element Attribute (case sensitive)
-        :param val: attribute value to search for
+        :param val: value, compiled pattern, or predicate to match
         :return: first matching odmlib object, or None if not found
+
+        .. versionchanged:: 0.3.0
+           ``val`` may be a compiled pattern or a callable.
         """
         obj_list = getattr(self, obj_name)
         if isinstance(obj_list, list):
             for o in obj_list:
-                if o.__dict__.get(attr) == val:
+                if _value_matches(o.__dict__.get(attr), val):
                     return o
             return None
         elif isinstance(obj_list, ODMElement):
-            if obj_list.__dict__.get(attr) == val:
+            if _value_matches(obj_list.__dict__.get(attr), val):
                 return obj_list
             return None
         else:
@@ -535,20 +772,25 @@ class ODMElement(metaclass=ODMMeta):
             return None
 
     def find_all(self, obj_name: str, attr: str, val: Any) -> List[ODMElement]:
-        """Return all odmlib objects where attribute ``attr`` equals ``val``.
+        """Return all odmlib objects whose attribute ``attr`` matches ``val``.
 
-        Like find(), but returns all matches instead of just the first.
+        Like :meth:`find`, but returns all matches instead of just the first. It
+        searches direct children only, and ``val`` may be a value, a compiled
+        pattern or a predicate, as in :meth:`find`.
 
         :param obj_name: text name of the ODM Element (case sensitive)
         :param attr: text name of the ODM Element Attribute (case sensitive)
-        :param val: attribute value to search for
+        :param val: value, compiled pattern, or predicate to match
         :return: list of matching odmlib objects (empty list if no matches)
+
+        .. versionchanged:: 0.3.0
+           ``val`` may be a compiled pattern or a callable.
         """
         obj_list = getattr(self, obj_name)
         if isinstance(obj_list, list):
-            return [o for o in obj_list if o.__dict__.get(attr) == val]
+            return [o for o in obj_list if _value_matches(o.__dict__.get(attr), val)]
         elif isinstance(obj_list, ODMElement):
-            if obj_list.__dict__.get(attr) == val:
+            if _value_matches(obj_list.__dict__.get(attr), val):
                 return [obj_list]
             return []
         else:
@@ -558,17 +800,24 @@ class ODMElement(metaclass=ODMMeta):
     def find_by(self, obj_name: str, **kwargs: Any) -> Optional[ODMElement]:
         """Return the first odmlib object matching all keyword criteria.
 
-        A more ergonomic alternative to find() for multi-attribute lookups.
+        A more ergonomic alternative to :meth:`find` for multi-attribute lookups. It
+        searches direct children only, and each value may be a value, a compiled
+        pattern or a predicate, as in :meth:`find`::
+
+            mdv.find_by("ItemDef", Name=re.compile("^AE", re.I), DataType="text")
 
         :param obj_name: text name of the ODM Element (case sensitive)
-        :param kwargs: attribute name=value pairs to match
+        :param kwargs: attribute name=value (or pattern, or predicate) pairs to match
         :return: first matching odmlib object, or None
+
+        .. versionchanged:: 0.3.0
+           Values may be compiled patterns or callables.
         """
         obj_list = getattr(self, obj_name)
         if not isinstance(obj_list, list):
             obj_list = [obj_list] if isinstance(obj_list, ODMElement) else []
         for o in obj_list:
-            if all(o.__dict__.get(k) == v for k, v in kwargs.items()):
+            if all(_value_matches(o.__dict__.get(k), v) for k, v in kwargs.items()):
                 return o
         return None
 
@@ -630,10 +879,12 @@ class ODMElement(metaclass=ODMMeta):
         return
 
     def verify_oids(self, oid_checker: Any) -> bool:
-        """
-        checks all the OIDs for uniqueness and Def/Ref integrity; oid_checker throws a ValueError on failure
+        """Check every OID for uniqueness and ref/def integrity, failing fast.
 
-        :param oid_checker: object that performs that checks OID uniqueness and Def/Ref checks
+        :param oid_checker: the checker that records OIDs and checks references,
+            normally from :func:`~odmlib.oid_generator.create_oid_checker`
+        :returns: ``True`` when every check passes
+        :raises OdmlibOIDError: on the first duplicate OID or bad reference
         """
         self._init_oid_check(oid_checker)
         return oid_checker.check_oid_refs()
@@ -644,8 +895,9 @@ class ODMElement(metaclass=ODMMeta):
         Calls :meth:`verify_oids` first if OIDs have not yet been verified.
 
         Args:
-            oid_checker: An ``OIDRef`` instance (from ``rules/oid_ref.py``)
-                or a ``DynamicOIDRef`` instance.
+            oid_checker: A :class:`~odmlib.oid_generator.DynamicOIDRef` from
+                :func:`~odmlib.oid_generator.create_oid_checker`, or a custom
+                checker with the same interface.
 
         Returns:
             dict: Mapping of ``oid_value -> ref_attr_name`` for each OID that
@@ -698,6 +950,33 @@ class ODMElement(metaclass=ODMMeta):
         doc_dict = self.to_dict()
         result = validator.check_conformance(doc_dict, type(self).__name__)
         return result
+
+    def verify_business_rules(self, rule_checker: Any) -> bool:
+        """Check this element and its descendants against business rules, failing fast.
+
+        Business rules are spec rules the XSD cannot express (see
+        :mod:`odmlib.business_rules`). They are opt-in: loading never runs them.
+
+        Args:
+            rule_checker: A :class:`~odmlib.business_rules.BusinessRuleChecker`,
+                e.g. from :func:`~odmlib.business_rules.create_rule_checker`.
+
+        Returns:
+            True when no finding counts as an error. Each warning met before that
+            point is issued as an
+            :class:`~odmlib.exceptions.OdmlibBusinessRuleWarning`.
+
+        Raises:
+            OdmlibBusinessRuleError: The first error, in document order.
+
+        See also:
+            ``rule_checker.check(elem)`` collects every finding without raising, and
+            :meth:`validate` with ``collect_errors=True`` and ``rule_checker=`` adds
+            them to its list.
+
+        .. versionadded:: 0.3.0
+        """
+        return bool(rule_checker.verify(self))
 
     def verify_order(self) -> bool:
         """Verify that child elements are in the model declaration order.
@@ -760,6 +1039,10 @@ class ODMElement(metaclass=ODMMeta):
         """
         obj_list = [key for key in list(self.__dict__.keys()) if key != "_content" and key not in self._attrs]
         elem_list = [elem for elem in self._elems if elem in obj_list]
+        if self._group_of:
+            # the members of an interleaved group may appear in either order
+            obj_list = _collapse_groups(obj_list, self._group_of)
+            elem_list = _collapse_groups(elem_list, self._group_of)
         if obj_list != elem_list:
             report(OdmlibElementOrderError(
                 f"The order of elements in {self.__class__.__name__} should be "
@@ -800,13 +1083,13 @@ class ODMElement(metaclass=ODMMeta):
             self.__dict__[name] = elem
 
     def validate(self, collect_errors=False, oid_checker=None,
-                 conformance_checker=None, max_errors=None):
+                 conformance_checker=None, max_errors=None, rule_checker=None):
         """Validate this element and all children.
 
-        Runs up to three layers: element order, OID uniqueness and ref/def
-        integrity, and Cerberus conformance. In collect mode each layer
-        enumerates *every* problem it can find rather than stopping at its
-        first.
+        Runs up to four layers: element order, OID uniqueness and ref/def
+        integrity, Cerberus conformance, and business rules. In collect mode
+        each layer enumerates *every* problem it can find rather than stopping
+        at its first.
 
         Args:
             collect_errors: If True, accumulate every error each layer can
@@ -814,8 +1097,8 @@ class ODMElement(metaclass=ODMMeta):
                 failure. Defaults to False (fail-fast, existing behaviour).
             oid_checker: Optional OID checker — a
                 :class:`~odmlib.oid_generator.DynamicOIDRef` from
-                :func:`~odmlib.oid_generator.create_oid_checker`, or a
-                deprecated ``rules.oid_ref.OIDRef``. Checkers that do not
+                :func:`~odmlib.oid_generator.create_oid_checker`, or a custom
+                checker with the same interface. Checkers that do not
                 implement the collecting protocol (see
                 :func:`~odmlib.exceptions.is_collecting_checker`) still work,
                 but contribute at most one error to the list.
@@ -831,6 +1114,14 @@ class ODMElement(metaclass=ODMMeta):
                 (the default) collects everything. Ignored when
                 ``collect_errors`` is False. ``max_errors=0`` checks nothing
                 and returns just the limit marker.
+            rule_checker: Optional
+                :class:`~odmlib.business_rules.BusinessRuleChecker`, e.g. from
+                :func:`~odmlib.business_rules.create_rule_checker`. Its error
+                findings are raised (fail-fast) or collected as
+                :class:`~odmlib.exceptions.OdmlibBusinessRuleError`; its warning
+                findings are issued as
+                :class:`~odmlib.exceptions.OdmlibBusinessRuleWarning` in both
+                modes. Without it, ``validate()`` runs no business rules.
 
         Returns:
             If ``collect_errors=False``: ``True`` (or raises on first error).
@@ -862,6 +1153,9 @@ class ODMElement(metaclass=ODMMeta):
             ``collect_errors=True`` returned at most one error per layer
             (three in total), so ``len(errors)`` may be larger than before.
             Added ``max_errors``.
+
+        .. versionchanged:: 0.3.0
+            Added ``rule_checker``, the business-rule layer.
         """
         if not collect_errors:
             # Fail-fast — preserves existing behaviour exactly
@@ -870,6 +1164,8 @@ class ODMElement(metaclass=ODMMeta):
                 self.verify_oids(oid_checker)
             if conformance_checker:
                 self.verify_conformance(conformance_checker)
+            if rule_checker:
+                self.verify_business_rules(rule_checker)
             return True
 
         collector = ErrorCollector(max_errors=max_errors)
@@ -894,12 +1190,21 @@ class ODMElement(metaclass=ODMMeta):
                 for expanded in e.expand():
                     collector.add_error(expanded)
 
+        def _rule_layer():
+            rule_checker.check(self)
+            for finding in rule_checker.warnings:
+                warnings.warn(finding.to_warning(), stacklevel=4)
+            for finding in rule_checker.errors:
+                collector.add_error(finding.to_exception())
+
         layers = [_order_layer]
         if oid_checker:
             _warn_if_checker_dirty(oid_checker)
             layers.append(_oid_layer)
         if conformance_checker:
             layers.append(_conformance_layer)
+        if rule_checker:
+            layers.append(_rule_layer)
 
         for layer in layers:
             if collector.is_full:

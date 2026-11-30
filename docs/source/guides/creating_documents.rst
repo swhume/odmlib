@@ -89,21 +89,63 @@ Most elements accept an optional ``Description`` child with translated text:
 Using the Builder API
 ---------------------
 
-odmlib also provides a fluent builder API for common construction patterns:
+odmlib also provides a fluent builder for ODM 1.3.2 and ODM 2.0 documents:
 
 .. code-block:: python
 
-    from odmlib.builder import ODMBuilder
+    from odmlib import ODMBuilder
 
-    builder = ODMBuilder()
-    odm = (builder
-        .odm(FileOID="F.001", FileType="Snapshot",
-             CreationDateTime="2024-01-01T00:00:00")
-        .study(OID="S.001")
-        .global_variables("My Study", "A study", "PROT-001")
-        .metadata_version(OID="MDV.001", Name="Version 1")
+    odm = (ODMBuilder("odm_1_3_2")
+        .set_file(FileOID="F.001", FileType="Snapshot",
+                  CreationDateTime="2024-01-01T00:00:00")
+        .add_study("S.001", "My Study", "A study", "PROT-001")
+        .add_metadata_version(OID="MDV.001", Name="Version 1")
+        .add_item_group_def(OID="IG.DM", Name="Demographics", Repeating="No")
+        .add_item_ref(ItemOID="IT.AGE", Mandatory="Yes", OrderNumber=1)
+        .add_item_def(OID="IT.AGE", Name="Age", DataType="integer")
         .build()
     )
+
+See :doc:`builder` for both models, the ODM 2.0 metadata methods, and which element
+each call targets.
+
+Creating ODM 2.0 Clinical Data
+------------------------------
+
+``ODMBuilder`` builds metadata only, so build clinical data from the ``odm_2_0`` model
+classes. The shape is ODM 2.0's, not 1.3.2's: a ``StudyEventData`` holds
+``ItemGroupData`` directly (there is no ``FormData``), an ``ItemGroupData`` can nest
+``ItemGroupData``, and values are ``Value`` children:
+
+.. code-block:: python
+
+    import odmlib.odm_2_0.model as ODM2
+
+    vitals = ODM2.ItemGroupData(ItemGroupOID="IG.VS", ItemGroupRepeatKey="1")
+    vitals.ItemData = [
+        ODM2.ItemData(ItemOID="IT.SYSBP", Value=[ODM2.Value(_content="120")]),
+        ODM2.ItemData(ItemOID="IT.DIABP", IsNull="Yes"),        # no Value with IsNull
+    ]
+    form = ODM2.ItemGroupData(ItemGroupOID="IG.VS_FORM")
+    form.ItemData.append(ODM2.ItemData(ItemOID="IT.VSDAT",
+                                       Value=[ODM2.Value(_content="2026-03-01")]))
+    form.ItemGroupData.append(vitals)          # written after VSDAT: append order is kept
+
+    event = ODM2.StudyEventData(StudyEventOID="SE.SCREEN", ItemGroupData=[form])
+    subject = ODM2.SubjectData(SubjectKey="001", StudyEventData=[event])
+    clinical = ODM2.ClinicalData(StudyOID="ST.1", MetaDataVersionOID="MDV.1",
+                                 SubjectData=[subject])
+
+The nested ``ItemGroupData`` and the ``ItemData`` of one group share a single order: each
+``append`` goes last, whichever list it is on, and ``form.children("ItemGroupData",
+"ItemData")`` reads it back. Give a repeating group (``Repeating`` other than ``No`` in
+its ItemGroupDef) an ``ItemGroupRepeatKey``, and a non-repeating one none; the business
+rule ODM20-M01 checks this when the metadata is available.
+
+Add the ``ClinicalData`` to an ``ODM`` alongside the ``Study`` that defines its OIDs, then
+validate with the OID checker and the business rules (:doc:`validation`).
+``ReferenceData`` (for example lab normal ranges) and ``Association`` (exactly two
+``KeySet``\ s and an ``Annotation``) are built the same way.
 
 Creating a Define-XML 2.1 Document
 ------------------------------------
@@ -118,8 +160,8 @@ Creating a Define-XML 2.1 Document
         is_default=True, is_reset=True)
     NS.NamespaceRegistry(prefix="def",
         uri="http://www.cdisc.org/ns/def/v2.1")
-    # xlink is required: def:leaf carries xlink:href, and without this the
-    # xmlns:xlink declaration is omitted and the output cannot be re-parsed
+    # def:leaf carries xlink:href; xlink is declared automatically if you
+    # do not register it
     NS.NamespaceRegistry(prefix="xlink",
         uri="http://www.w3.org/1999/xlink")
 
@@ -129,10 +171,12 @@ Creating a Define-XML 2.1 Document
 .. warning::
 
    ``is_reset=True`` clears **every** registered prefix, including the ones each
-   model package registers when it is imported. Register every prefix the
-   document uses, not only the ones you set yourself: a prefix that appears in
-   the tree but not in the registry is dropped from the ``xmlns`` declarations
-   without warning, and the result cannot be re-parsed.
+   model package registers when it is imported. Since v0.3.0 a prefix with one
+   URI in every odmlib model (``xs``, ``xlink``, ``nciodm``, ``data``, ``arm``)
+   is declared automatically when it is missing. A version-dependent prefix --
+   ``def`` here -- must be registered: if it is missing, serialization emits an
+   :class:`~odmlib.exceptions.OdmlibInteroperabilityWarning` and the result
+   cannot be re-parsed.
 
 Serialization Options
 ---------------------
@@ -155,3 +199,18 @@ All odmlib elements support multiple output formats:
 
     # Get JSON string
     json_str = odm.to_json()
+
+JSON round trips
+~~~~~~~~~~~~~~~~
+
+A document survives XML → objects → JSON → objects → XML with one difference. The ODM 2.0
+JSON representation keeps one array per element type, so where the XSD lets two child
+types alternate, their relative order is lost and they come back grouped by type, in
+model order. The groups are ``ItemGroupDef`` (``ItemRef``/``ItemGroupRef``),
+``StudyEventGroupDef`` (``StudyEventRef``/``StudyEventGroupRef``), ``WorkflowDef``
+(``Transition``/``Branching``) and ``ItemGroupData`` (``ItemData``/``ItemGroupData``).
+
+If the order of a form's items and sections matters, put it in the data: set
+``OrderNumber`` on every ``ItemRef`` and ``ItemGroupRef``, which the JSON keeps.
+``tests/test_json_roundtrip.py`` holds odmlib to exactly this: every other difference
+between the XML and JSON paths is treated as a bug.

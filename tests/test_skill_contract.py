@@ -205,6 +205,27 @@ class TestDocumentedSignatures(TestCase):
         from odmlib.odm_element import ODMElement
         self._assert_signature(ODMElement.to_element, [])
 
+    def test_children(self):
+        from odmlib.odm_element import ODMElement
+        self._assert_signature(ODMElement.children, [("*names", REQUIRED)])
+
+    # -- search: api-reference documents these three exact signatures --------
+
+    def test_find(self):
+        from odmlib.odm_element import ODMElement
+        self._assert_signature(ODMElement.find, [
+            ("obj_name", REQUIRED), ("attr", REQUIRED), ("val", REQUIRED)])
+
+    def test_find_all(self):
+        from odmlib.odm_element import ODMElement
+        self._assert_signature(ODMElement.find_all, [
+            ("obj_name", REQUIRED), ("attr", REQUIRED), ("val", REQUIRED)])
+
+    def test_find_by(self):
+        from odmlib.odm_element import ODMElement
+        self._assert_signature(ODMElement.find_by, [
+            ("obj_name", REQUIRED), ("**kwargs", REQUIRED)])
+
     # -- validation ---------------------------------------------------------
 
     def test_validate(self):
@@ -214,7 +235,34 @@ class TestDocumentedSignatures(TestCase):
             ("oid_checker", None),
             ("conformance_checker", None),
             ("max_errors", None),
+            ("rule_checker", None),
         ])
+
+    def test_verify_business_rules(self):
+        from odmlib.odm_element import ODMElement
+        self._assert_signature(ODMElement.verify_business_rules, [("rule_checker", REQUIRED)])
+
+    def test_create_rule_checker(self):
+        from odmlib.business_rules import create_rule_checker
+        self._assert_signature(create_rule_checker, [
+            ("model_package", REQUIRED), ("**kwargs", REQUIRED)])
+
+    def test_business_rule_checker(self):
+        """The keyword arguments create_rule_checker forwards, as api-reference lists them."""
+        from odmlib.business_rules import BusinessRuleChecker
+        self._assert_signature(BusinessRuleChecker.__init__, [
+            ("rules", REQUIRED),
+            ("select", None),
+            ("ignore", None),
+            ("metadata", None),
+            ("warnings_as_errors", False),
+        ])
+
+    def test_rule_sets_the_skill_names(self):
+        from odmlib.business_rules import create_rule_checker
+        self.assertEqual(len(create_rule_checker("odm_2_0").rules), 9)
+        self.assertEqual([r.id for r in create_rule_checker("define_2_1").rules],
+                         ["DEF21-SC01", "DEF21-SC02"])
 
     def test_create_oid_checker(self):
         from odmlib.oid_generator import create_oid_checker
@@ -290,6 +338,54 @@ class TestDocumentedSignatures(TestCase):
             ("local_model", False),
             ("nsr", None),                      # documented since S4
         ])
+
+    def test_clinical_data_accessors(self):
+        import odmlib.loader as LD
+        for name in ("ClinicalData", "ReferenceData"):
+            with self.subTest(accessor=name):
+                self._assert_signature(getattr(LD.ODMLoader, name), [("idx", 0)])
+
+    def test_subclass_helpers(self):
+        import odmlib.define_2_1.model as DEF
+        import odmlib.odm_2_0.model as ODM2
+        for model in (DEF, ODM2):
+            with self.subTest(model=model.__name__):
+                self._assert_signature(model.Class.subclass_tree, [])
+                self._assert_signature(model.SubClass.parent_chain, [("klass", REQUIRED)])
+
+    def test_odm_2_0_builder_methods(self):
+        """The ODM 2.0 builder signatures api-reference section 4 lists."""
+        from odmlib.builder import ODMBuilder
+        expected = {
+            "add_standard": [("OID", REQUIRED), ("Name", REQUIRED), ("Type", REQUIRED),
+                             ("Version", REQUIRED), ("Status", REQUIRED),
+                             ("PublishingSet", None), ("**kwargs", REQUIRED)],
+            "add_comment_def": [("OID", REQUIRED), ("text", REQUIRED), ("lang", "en"),
+                                ("**kwargs", REQUIRED)],
+            "add_leaf": [("ID", REQUIRED), ("href", REQUIRED), ("title", REQUIRED)],
+            "add_where_clause_def": [("OID", REQUIRED), ("range_checks", REQUIRED),
+                                     ("**kwargs", REQUIRED)],
+            "add_value_list_def": [("OID", REQUIRED), ("description", None), ("lang", "en"),
+                                   ("**kwargs", REQUIRED)],
+            "add_nested_item_group_ref": [("**kwargs", REQUIRED)],
+            "with_document_ref": [("leaf_id", REQUIRED), ("pages", None),
+                                  ("page_type", "PhysicalRef"), ("first_page", None),
+                                  ("last_page", None)],
+            "with_value_list_ref": [("value_list_oid", REQUIRED)],
+            "with_where_clause_ref": [("where_clause_oid", REQUIRED)],
+            "with_coding": [("Code", REQUIRED), ("System", REQUIRED), ("**kwargs", REQUIRED)],
+            "with_origin": [("Type", REQUIRED), ("Source", None), ("source_items", None),
+                            ("description", None), ("lang", "en")],
+            "with_prompt": [("text", REQUIRED), ("lang", "en")],
+            "with_definition": [("text", REQUIRED), ("lang", "en")],
+            "with_completion_instructions": [("text", REQUIRED), ("lang", "en")],
+        }
+        for name, pairs in expected.items():
+            with self.subTest(method=name):
+                self._assert_signature(getattr(ODMBuilder, name), pairs)
+        params = inspect.signature(ODMBuilder.with_document_ref).parameters
+        for name in ("first_page", "last_page"):
+            self.assertIs(params[name].kind, inspect.Parameter.KEYWORD_ONLY)
 
     def test_bind_document_namespaces(self):
         import odmlib.ns_registry as NS
@@ -410,6 +506,8 @@ class TestTopLevelImports(TestCase):
         "OdmlibNamespaceError", "OdmlibWarning", "OdmlibDeprecationWarning",
         "OdmlibInteroperabilityWarning", "ErrorCollector", "ErrorReporting",
         "is_collecting_checker", "flatten_cerberus_errors",
+        "create_rule_checker", "BusinessRuleChecker",
+        "OdmlibBusinessRuleError", "OdmlibBusinessRuleWarning",
     ]
 
     # Imported on first access via the PEP 562 module __getattr__.

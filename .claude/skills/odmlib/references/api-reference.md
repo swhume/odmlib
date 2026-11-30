@@ -1,6 +1,6 @@
 # odmlib API reference
 
-Verified against odmlib 0.2.1. Names and signatures below are the public surface most
+Verified against odmlib 0.3.0. Names and signatures below are the public surface most
 applications need. When in doubt, introspect the installed package
 (`python -c "import odmlib, inspect; ..."`) rather than guessing.
 
@@ -11,7 +11,7 @@ applications need. When in doubt, introspect the installed package
 3. Loading: facade and explicit loaders
 4. Creating: the `ODMBuilder` fluent API
 5. `ODMElement` — methods on every element
-6. Validation: OID checker, conformance, XSD, modes
+6. Validation: OID checker, conformance, business rules, XSD, modes
 7. Exception hierarchy
 8. Dataset-JSON and conversion helpers
 
@@ -28,6 +28,7 @@ from odmlib import (
     permissive, ValidationMode,       # permissive loading
     get_mode, set_mode,               # lower-level mode control
     create_oid_checker, DynamicOIDRef,# OID integrity checking
+    create_rule_checker, BusinessRuleChecker,   # opt-in business rules
     # exception hierarchy:
     OdmlibError, OdmlibValidationError, OdmlibRequiredAttributeError,
     OdmlibOIDError, OdmlibConformanceError, OdmlibElementOrderError,
@@ -35,6 +36,7 @@ from odmlib import (
     OdmlibSchemaValidationError, OdmlibTypeError, OdmlibParsingError,
     OdmlibLoaderStateError, OdmlibSerializationError, OdmlibNamespaceError,
     OdmlibWarning, OdmlibDeprecationWarning, OdmlibInteroperabilityWarning,
+    OdmlibBusinessRuleError, OdmlibBusinessRuleWarning,
     ErrorCollector,                   # error sink; ErrorCollector(max_errors=N) to cap
     ErrorReporting,                   # mixin: collecting-checker protocol
     is_collecting_checker,            # can this checker enumerate its errors?
@@ -80,7 +82,7 @@ open_define(input_file, output_file=None, model_package="define_2_1",
 Used as context managers; `__enter__` returns the loaded root object. `format` auto-detects
 from the extension (`.json` → JSON, else XML).
 
-**Writing is opt-in** — a breaking change in 0.2.1. With the default `write_on_exit=None`,
+**Writing is opt-in.** With the default `write_on_exit=None`,
 the document is written on a clean exit *only if* `output_file` was supplied; a bare
 `open_odm("study.xml")` loads read-only and writes nothing. The three modes:
 
@@ -125,8 +127,15 @@ loader.load_odm_string(odm_string)          # or parse from a string
 odm   = loader.root()                       # root ODM object
 study = loader.Study(idx=0)                 # a Study (object, not list)
 mdv   = loader.MetaDataVersion(idx=0)       # a MetaDataVersion (object, not list)
+cd    = loader.ClinicalData(idx=0)          # a ClinicalData (ODM 1.3.2 and 2.0)
+ref   = loader.ReferenceData(idx=0)         # a ReferenceData
 obj   = loader.create_odmlib(doc, odm_key)  # load from an existing dict/Element
 ```
+
+`ClinicalData()` and `ReferenceData()` work with the XML and JSON ODM loaders (ODM 1.3.2,
+ODM 2.0, Dataset-XML). A loader without them (Define-XML, ARM) raises `OdmlibTypeError`;
+an index the document does not have raises `IndexError`. Loading the whole document with
+`root()` loads its ClinicalData too, strictly.
 
 `ODMLoader` delegates unknown attributes to the wrapped loader, so loader-specific methods
 remain reachable.
@@ -149,7 +158,9 @@ remain reachable.
 .add_item_def(**kwargs)                      # OID, Name, DataType, ...
 .add_code_list(OID, Name, DataType, items=None, **kwargs)
    # items=[{"CodedValue": "M", "Decode": "Male"}]  -> CodeListItem (with Decode)
-   # items=[{"CodedValue": "SYSBP"}]                -> EnumeratedItem (no Decode)
+   # items=[{"CodedValue": "SYSBP"}]                -> EnumeratedItem; under odm_2_0 a
+   #                                                   CodeListItem with no Decode
+   # odm_2_0 only: {"CodedValue": ..., "Coding": [{"Code": ..., "System": ...}]}
 .add_method_def(OID, Name, Type, description, formal_expression=None,
                 expression_context="Python", lang="en", **kwargs)
 .add_condition_def(OID, Name, description=None, formal_expression=None,
@@ -166,12 +177,34 @@ remain reachable.
 .with_alias(context, name)
 .attach(parent, element) / .attach_to_current(element)   # graft a pre-built element
 .current                                     # PROPERTY (no parens): dict of active context
-   # e.g. builder.current["mdv"], builder.current["item_def"], builder.current["form_def"]
-.build()                                     # -> ODM object
+   # keys: study, mdv, item_group_def, item_def, form_def, study_event_def,
+   #       value_list_def, item_ref
+.build()                                     # -> ODM object, children in model order
+
+# ODM 2.0 metadata -- odm_2_0 only; RuntimeError under any other model
+.add_standard(OID, Name, Type, Version, Status, PublishingSet=None, **kwargs)
+.add_comment_def(OID, text, lang="en", **kwargs)
+.add_leaf(ID, href, title)
+.add_where_clause_def(OID, range_checks, **kwargs)
+   # range_checks=[{"ItemOID": "IT.VSTESTCD", "Comparator": "EQ", "CheckValue": "SYSBP"}]
+.add_value_list_def(OID, description=None, lang="en", **kwargs)   # then add_item_ref(...)
+.add_nested_item_group_ref(**kwargs)         # ItemGroupRef inside the current ItemGroupDef
+.with_document_ref(leaf_id, pages=None, page_type="PhysicalRef", *,
+                   first_page=None, last_page=None)   # latest CommentDef/MethodDef/Origin
+.with_value_list_ref(value_list_oid)         # most-recent ItemDef
+.with_where_clause_ref(where_clause_oid)     # most-recent ItemRef
+.with_coding(Code, System, **kwargs)         # latest ItemDef/ItemGroupDef/CodeListItem/StudyEventDef
+.with_origin(Type, Source=None, source_items=None, description=None, lang="en")
+                                             # latest ItemRef or ItemGroupDef (not ItemDef)
+.with_prompt(text, lang="en") / .with_definition(...) / .with_completion_instructions(...)
 ```
 
-`add_form_*` and `with_measurement_unit_ref` raise on ODM 2.0 (those constructs do not
-exist there). The builder constructs the correct study shape per model automatically.
+`add_form_*`, `add_measurement_unit` and `with_measurement_unit_ref` raise on ODM 2.0 (those
+constructs do not exist there; the message names the 2.0 replacement). The builder
+constructs the correct study shape per model automatically. `add_item_ref` appends to the
+most recent ItemGroupDef **or** ValueListDef; `attach_to_current` tries the most recently
+added element first. The builder supports `odm_1_3_2` and `odm_2_0` only: build Define-XML
+with the model classes. It does not check OIDs, so validate the result.
 
 Two things about the defaults above:
 
@@ -199,10 +232,14 @@ Every model object subclasses `ODMElement` and inherits:
 .to_xml(...) -> Element      # internal tree builder: NO xmlns -- prefer to_element()
 .write_xml(odm_file)         .write_json(odm_file)
 
-# Search the subtree
+# Search DIRECT children named obj_name (not the whole subtree)
 .find(obj_name, attr, val)            # first match or None
 .find_all(obj_name, attr, val)        # list of matches
 .find_by(obj_name, **kwargs)          # first match by attribute kwargs, or None
+# val (or a kwarg value) may be re.compile(...) -- must match the WHOLE str(value),
+# never matches an unset attribute -- or a predicate called with the stored value
+# (None when unset). Plain strings are compared with ==.
+.children(*names) -> list             # child elements in the order they are written
 
 # OID indexing / integrity
 .build_oid_index() -> OIDIndex
@@ -213,23 +250,28 @@ Every model object subclasses `ODMElement` and inherits:
 .verify_order() -> bool               # raises OdmlibElementOrderError if out of order
 .reorder_object()                     # fix order in place (emits OdmlibWarning)
 .verify_conformance(validator)        # Cerberus conformance
+.verify_business_rules(rule_checker) -> bool   # fail-fast: raises the first rule error
 
 # Unified validation (preferred entry point)
-.validate(collect_errors=False, oid_checker=None, conformance_checker=None, max_errors=None)
+.validate(collect_errors=False, oid_checker=None, conformance_checker=None, max_errors=None,
+          rule_checker=None)
 ```
 
-`validate()` runs `verify_order()` always, then `verify_oids` and `verify_conformance` if
-those checkers are supplied. With `collect_errors=False` it fails fast and returns `True`;
-with `collect_errors=True` it returns a list of `OdmlibError` (empty == valid).
+`validate()` runs `verify_order()` always, then `verify_oids`, `verify_conformance` and
+the business rules if those checkers are supplied. `rule_checker=` (a
+`BusinessRuleChecker` from `odmlib.create_rule_checker("odm_2_0")`) is the fourth, opt-in
+layer: spec rules the XSD cannot express. It never runs on load. With
+`collect_errors=False` it fails fast and returns `True`; with `collect_errors=True` it
+returns a list of `OdmlibError` (empty == valid).
 
-**`collect_errors=True` returns every defect all three layers can find** — one error per
-misordered element, per duplicate OID, per dangling/mistyped reference, and per failing
-conformance field. The list length tracks the number of *defects*, so filter by exception
+**`collect_errors=True` returns every defect each layer can find** — one error per
+misordered element, per duplicate OID, per dangling/mistyped reference, per failing
+conformance field, and per business-rule error. The list length tracks the number of *defects*, so filter by exception
 type rather than by index. `max_errors=N` caps it (enforced inside the layers) and appends
 a final `OdmlibErrorLimitError`, giving at most `N + 1` entries; it is ignored in fail-fast
 mode. Full OID enumeration needs a checker implementing the collecting protocol — the
-`DynamicOIDRef` from `create_oid_checker()` does, the deprecated `OIDRef` classes do not
-and contribute at most one error. See `references/validation.md`.
+`DynamicOIDRef` from `create_oid_checker()` does; a custom checker without it contributes
+at most one error. See `references/validation.md`.
 
 `unreferenced_oids()` returns a `dict` mapping orphan OID → the ref attribute expected to
 point at it. How
@@ -310,14 +352,42 @@ so a second pass with the same checker raises a false "not unique". Construct a 
 verification, or call `checker.reset()` (clears `oid`, `unique_oids`, `oid_ref`, and
 `is_verified`). In collect mode `validate()` warns when handed a checker that still holds
 state. Static mappings usable without verifying: `oid_defs` (list of defining class names),
-`ref_def`, `def_ref`, `ref_attrs`, `skip_attr`, `skip_elem`; `oid` and `oid_ref` populate
-during `verify_oids()`.
+`ref_def`, `ref_def_any_of`, `def_ref`, `ref_attrs`, `skip_attr`, `skip_elem`;
+`oid` and `oid_ref` populate during `verify_oids()`.
 
 ```python
 from odmlib.<package>.rules.metadata_schema import MetadataSchema   # e.g. odm_1_3_2, define_2_1
 conformance = MetadataSchema()                       # no-arg
 odm.validate(conformance_checker=conformance)
 ```
+
+Business rules (`odmlib.business_rules`) — opt-in checks for spec rules the XSD cannot
+express. Rule sets exist for `odm_2_0` (9 rules, `ODM20-*`) and `define_2_1` (2,
+`DEF21-SC01/02`):
+
+```python
+from odmlib import create_rule_checker                 # or odmlib.business_rules
+checker = create_rule_checker("odm_2_0",               # or "define_2_1"
+                              select=None,             # rule IDs to run (default: all)
+                              ignore=None,             # rule IDs to skip
+                              metadata=None,           # ODM/Study/MDV for a data-only file
+                              warnings_as_errors=False)
+checker.check(odm) -> bool          # collect every finding; raises nothing, warns nothing
+checker.findings                    # [Finding(rule_id, severity, message, citation,
+                                    #          element_type, element_path)], document order
+checker.errors / checker.warnings   # findings split by severity
+checker.skipped                     # [SkippedCheck(rule_id, element_path, reason)]
+checker.rules                       # the Rule objects that run
+odm.verify_business_rules(checker)  # fail-fast: OdmlibBusinessRuleError, warnings issued
+odm.validate(collect_errors=True, rule_checker=checker)   # the fourth layer
+```
+
+A rule checker holds no state between runs, so one instance can check many documents
+(unlike an OID checker). Unknown IDs in `select`/`ignore` raise `OdmlibTypeError`. A custom
+rule set is a sequence of `Rule(id, element, severity, summary, citation, check)`, where
+`check(element, ctx)` yields a message string, a `(severity, message)` tuple, or a
+`Skip(reason)`, and reads only `element.__dict__`; pass it to `BusinessRuleChecker(rules,
+...)`.
 
 ```python
 from odmlib.odm_parser import ODMSchemaValidator     # XSD validation (schemas are bundled)
@@ -352,19 +422,21 @@ get_mode() / set_mode(mode)                  # manual control (set_mode returns 
 
 ```
 OdmlibError                         (base)
-├─ OdmlibValidationError            (also ValueError in 0.2.x)
+├─ OdmlibValidationError
 │  ├─ OdmlibRequiredAttributeError
 │  ├─ OdmlibOIDError
 │  ├─ OdmlibConformanceError        (.cerberus_errors, .field_path, .expand())
 │  ├─ OdmlibElementOrderError
 │  ├─ OdmlibErrorLimitError         (max_errors truncation marker — collected, never raised)
-│  └─ OdmlibSchemaValidationError   (.wrapped)
-├─ OdmlibTypeError                  (also TypeError in 0.2.x)
+│  ├─ OdmlibSchemaValidationError   (.wrapped)
+│  └─ OdmlibBusinessRuleError       (.rule_id, .citation, .severity)
+├─ OdmlibTypeError
 ├─ OdmlibParsingError
 │  └─ OdmlibLoaderStateError
 ├─ OdmlibSerializationError
 └─ OdmlibNamespaceError
-Warnings: OdmlibWarning ─ OdmlibDeprecationWarning, OdmlibInteroperabilityWarning
+Warnings: OdmlibWarning ─ OdmlibDeprecationWarning, OdmlibInteroperabilityWarning,
+                          OdmlibBusinessRuleWarning
 Helpers:  ErrorCollector  (.errors, .warnings, .has_errors, .is_full, .truncated,
                            .add_error, .add_warning, .raise_if_errors)
           ErrorReporting  (.report, .collecting)  + is_collecting_checker(checker)
@@ -375,9 +447,8 @@ failing field (what `validate(collect_errors=True)` does internally); each carri
 `field_path` plus the complete raw dict on `cerberus_errors`.
 
 Validation/type errors carry `element_path`, `hint`, `attribute`, and `element_type` where
-known, so their `str()` is already a useful diagnostic. The dual inheritance from
-`ValueError`/`TypeError` is a 0.2.x compatibility bridge and is scheduled for removal in
-0.3.0 — prefer catching `OdmlibError` and its subclasses.
+known, so their `str()` is already a useful diagnostic. No odmlib exception inherits
+`ValueError` or `TypeError`, so catch `OdmlibError` and its subclasses.
 
 ### Loading files you do not control
 

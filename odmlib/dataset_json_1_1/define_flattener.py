@@ -13,7 +13,7 @@ Target datasets (11 core):
     methods, comments, documents, codelists, codelist_terms
 
 Additional datasets (lossless-roundtrip extensions, optional on read):
-    aliases, origins
+    aliases, origins, subclasses
 """
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ class DefineFlattener:
     ]
 
     # Lossless-roundtrip extension datasets (optional when reading back)
-    EXTRA_TABLE_NAMES = ["aliases", "origins"]
+    EXTRA_TABLE_NAMES = ["aliases", "origins", "subclasses"]
 
     def __init__(self, odm_root: Any, study_idx: int = 0):
         self._odm = odm_root
@@ -171,7 +171,11 @@ class DefineFlattener:
 
         Returns:
             dict[str, DatasetJSON]: Mapping of dataset name to DatasetJSON
-                for all 11 metadata tables.
+                for all 14 tables: the 11 in :attr:`TABLE_NAMES` and the 3
+                lossless-roundtrip extensions in :attr:`EXTRA_TABLE_NAMES`.
+
+        .. versionchanged:: 0.3.0
+            Adds the ``subclasses`` extension dataset (14 tables, was 13).
         """
         return {
             "study": self.flatten_study(),
@@ -187,6 +191,7 @@ class DefineFlattener:
             "codelist_terms": self.flatten_codelist_terms(),
             "aliases": self.flatten_aliases(),
             "origins": self.flatten_origins(),
+            "subclasses": self.flatten_subclasses(),
         }
 
     def write_all(self, output_dir: str, indent: int = 2) -> list:
@@ -880,4 +885,42 @@ class DefineFlattener:
                 ])
 
         return self._make_dataset("origins", "Origin Definitions",
+                                  columns, rows)
+
+    def flatten_subclasses(self) -> DatasetJSON:
+        """Flatten every def:SubClass of every ItemGroupDef (one row per SubClass).
+
+        The ``SubClassName`` column of the datasets table holds only the first
+        SubClass's Name. This table keeps every SubClass, in document order, with
+        its ``ParentClass``, so a multi-level hierarchy (BASIC DATA STRUCTURE >
+        TIME-TO-EVENT > MEDICAL DEVICE TIME-TO-EVENT) survives a rebuild.
+
+        .. versionadded:: 0.3.0
+
+        Returns:
+            DatasetJSON: One row per SubClass within each ItemGroupDef's Class.
+        """
+        columns = [
+            _make_column("DEFINE.SC.ITEMGROUPOID", "ItemGroupOID",
+                         "Item Group OID", key_seq=1),
+            _make_column("DEFINE.SC.ORDERNUMBER", "OrderNumber",
+                         "SubClass Order", "integer", key_seq=2),
+            _make_column("DEFINE.SC.NAME", "Name", "SubClass Name"),
+            _make_column("DEFINE.SC.PARENTCLASS", "ParentClass",
+                         "Parent Class"),
+        ]
+
+        rows = []
+        for igd in getattr(self._mdv, "ItemGroupDef", None) or []:
+            klass = igd.__dict__.get("Class")
+            subclasses = klass.__dict__.get("SubClass") if klass is not None else None
+            for i, sub in enumerate(subclasses or []):
+                rows.append([
+                    igd.OID,
+                    i + 1,
+                    _safe_get(sub, "Name"),
+                    _safe_get(sub, "ParentClass"),
+                ])
+
+        return self._make_dataset("subclasses", "SubClass Definitions",
                                   columns, rows)

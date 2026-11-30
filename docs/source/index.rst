@@ -13,6 +13,7 @@ Dataset-XML, and CT-XML.
    guides/reading_documents
    guides/permissive_loading
    guides/creating_documents
+   guides/builder
    guides/validation
    guides/model_reference
    guides/interoperability

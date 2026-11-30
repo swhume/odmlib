@@ -8,6 +8,7 @@ import odmlib.loader as LD
 import os
 import tempfile
 import datetime
+from odmlib.exceptions import OdmlibRequiredAttributeError, OdmlibTypeError
 
 
 class TestItemGroupDef(TestCase):
@@ -46,11 +47,13 @@ class TestItemGroupDef(TestCase):
         self.assertEqual(mdv.Standards.Standard[1].Version, "2011-12-09")
 
     def test_add_class(self):
-        def_class = DEFINE.Class(Name="FINDINGS")
-        def_class.SubClass.append(DEFINE.SubClass(Name="SUBFINDINGS", ParentClass="FINDINGS"))
+        # CT terms: TIME-TO-EVENT is an ItemGroupSubClass beneath BASIC DATA STRUCTURE
+        def_class = DEFINE.Class(Name="BASIC DATA STRUCTURE")
+        def_class.SubClass.append(DEFINE.SubClass(Name="TIME-TO-EVENT",
+                                                  ParentClass="BASIC DATA STRUCTURE"))
         self.igd.Class = def_class
-        self.assertEqual(self.igd.Class.Name, "FINDINGS")
-        self.assertEqual(self.igd.Class.SubClass[0].ParentClass, "FINDINGS")
+        self.assertEqual(self.igd.Class.Name, "BASIC DATA STRUCTURE")
+        self.assertEqual(self.igd.Class.SubClass[0].ParentClass, "BASIC DATA STRUCTURE")
 
     def test_add_send_class(self):
         attrs = self.set_itemgroupdef_attributes()
@@ -85,11 +88,11 @@ class TestItemGroupDef(TestCase):
         self.assertEqual(self.igd.ItemRef[2].MethodOID, "MT.METHODFEX")
 
     def test_add_item_ref_missing_kwarg(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(OdmlibRequiredAttributeError):
             self.igd.ItemRef = [DEFINE.ItemRef(Mandatory="Yes", OrderNumber=1)]
 
     def test_add_item_ref_invalid_kwarg(self):
-        with self.assertRaises(TypeError):
+        with self.assertRaises(OdmlibTypeError):
             self.igd.ItemRef = [DEFINE.ItemRef(ItemOID="IT.STUDYID", Mandatory="Yes", InValid="Yes")]
 
     def test_item_ref_exists(self):

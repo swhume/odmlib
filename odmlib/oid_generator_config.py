@@ -1,8 +1,8 @@
 """Per-model skip configuration for dynamic OID ref/def generation.
 
 Defines the ``skip_attr`` and ``skip_elem`` lists for each supported model
-package.  These lists mirror the hard-coded skip behaviour in the legacy
-manual ``OIDRef`` classes:
+package.  For the packages that had them, these lists match the hard-coded
+skip behaviour of the manual ``OIDRef`` classes removed in 0.3.0:
 
 - **skip_attr**: OID-containing attribute names that should *not* be
   validated as OID references (e.g. ``FileOID``, which is a top-level file
@@ -74,28 +74,41 @@ DEFINE_21_SKIP_ELEMS: list[str] = [
 # ---------------------------------------------------------------------------
 # ODM 2.0
 # ---------------------------------------------------------------------------
-# Skip file-level identifiers plus certain workflow/timing OID attributes
-# whose targets are complex structural elements (can reference multiple
-# element types) and cannot be reliably resolved to a single definition class
-# via the naming convention.
+# Skip only the file-level identifiers. The workflow and timing references
+# (StartOID, SourceOID, TargetOID, EndOID, StructuralElementOID, PredecessorOID,
+# SuccessorOID) may point at several element types; they are checked against
+# oid_generator._REF_DEF_ANY_OF, and TargetTransitionOID against its override.
+# Before 0.3.0 all eight were skipped.
 
-ODM_20_SKIP_ATTRS: list[str] = [
-    "FileOID",
-    "PriorFileOID",
-    # Workflow transition OIDs: source/target can be any structural element
-    "StartOID",
-    "SourceOID",
-    "TargetOID",
-    "EndOID",
-    # Duration timing: StructuralElementOID can reference multiple types
-    "StructuralElementOID",
-    # Relative timing: predecessor/successor OIDs span multiple element types
-    "PredecessorOID",
-    "SuccessorOID",
-    # Target transition: references Transition (which itself has transitions)
-    "TargetTransitionOID",
+#
+# Query is skipped as an element (0.3.0): a Query OID must still be unique, but nothing
+# references a Query, so it is never reported as unreferenced or used as a reference
+# target. The ClinicalData references (UserOID, LocationOID, SignatureOID, ItemOID,
+# ItemGroupOID, StudyEventOID, StudyOID, MetaDataVersionOID, CodeListOID) all resolve
+# by the naming convention, with no override.
+
+ODM_20_SKIP_ATTRS: list[str] = ["FileOID", "PriorFileOID"]
+ODM_20_SKIP_ELEMS: list[str] = ["ODM", "Query"]
+
+#: Extra attributes to skip for an ODM 2.0 file that carries ClinicalData or
+#: ReferenceData without the metadata it uses (a data-only transfer, where the Study
+#: and MetaDataVersion travel in an earlier file). These attributes point into
+#: metadata, so in such a file they can never resolve::
+#:
+#:     checker = create_oid_checker("odm_2_0", extra_skip_attrs=ODM_20_DATA_ONLY_SKIP_ATTRS)
+#:
+#: References into AdminData (``UserOID``, ``LocationOID``, ``SignatureOID``) are still
+#: checked. A file that also leaves out its AdminData can add them.
+#:
+#: .. versionadded:: 0.3.0
+ODM_20_DATA_ONLY_SKIP_ATTRS: list[str] = [
+    "StudyOID",
+    "MetaDataVersionOID",
+    "StudyEventOID",
+    "ItemGroupOID",
+    "ItemOID",
+    "CodeListOID",
 ]
-ODM_20_SKIP_ELEMS: list[str] = ["ODM"]
 
 # ---------------------------------------------------------------------------
 # ARM 1.0 (Analysis Results Metadata)

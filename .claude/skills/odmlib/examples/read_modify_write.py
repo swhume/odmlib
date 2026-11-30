@@ -1,7 +1,7 @@
 """Load, modify, and save an ODM file with the context-manager facade.
 
-Writing is OPT-IN: since 0.2.1 a bare open_odm(path) loads read-only and writes
-nothing on exit. There are two ways to ask for a write.
+Writing is OPT-IN: a bare open_odm(path) loads read-only and writes nothing on
+exit. There are two ways to ask for a write.
 
 Demonstrates:
   * open_odm(...) with no write argument -> read-only, the file is never touched

@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 import odmlib.define_loader as DL
 import odmlib.loader as LD
 import os
+import tempfile
+from odmlib.exceptions import OdmlibNamespaceError
 
 
 class TestNamespaceRegistry(TestCase):
@@ -21,7 +23,7 @@ class TestNamespaceRegistry(TestCase):
 
     def test_get_ns_prefix_missing(self):
         nsr = NS.NamespaceRegistry(prefix="def", uri="http://www.cdisc.org/ns/def/v2.0")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(OdmlibNamespaceError):
             def_prefix = nsr.get_prefix_ns_from_uri("http://www.cdisc.org/ns/def/v3.0")
 
     def test_get_ns_entry_dict(self):
@@ -102,11 +104,14 @@ class TestNamespaceRegistry(TestCase):
         self.assertDictEqual(expected_ns, nsr.namespaces)
 
     def test_bad_ns_url(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(OdmlibNamespaceError):
             nsr = NS.NamespaceRegistry(prefix="def", uri="www.cdisc.org/ns/def/v2.0")
 
     def test_odm_ns_attributes(self):
-        odm_test_file = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'data', 'test_odm_namespace.xml')
+        # Generated output goes to a throw-away directory, never into tracked tests/data/.
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        odm_test_file = os.path.join(tmp_dir.name, 'test_odm_namespace.xml')
         NS.NamespaceRegistry(prefix="def", uri="http://www.cdisc.org/ns/def/v2.0")
         NS.NamespaceRegistry(prefix="nciodm", uri="http://ncicb.nci.nih.gov/xml/odm/EVS/CDISC")
         NS.NamespaceRegistry(prefix="xsi", uri="http://www.w3.org/2001/XMLSchema-instance")

@@ -130,19 +130,11 @@ Using the Dynamic OID Checker (recommended)
     for oid in unreferenced:
         print(f"Unreferenced: {oid}")
 
-Using the Manual OID Checker (deprecated)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: python
-
-    import odmlib.odm_1_3_2.rules.oid_ref as OR
-    import warnings
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        checker = OR.OIDRef()
-
-    is_valid = odm.verify_oids(checker)
+.. versionchanged:: 0.3.0
+   The manual ``OIDRef`` classes in ``odmlib/<model>/rules/oid_ref.py``, deprecated
+   since 0.2.0, were removed. Replace ``OIDRef()`` with
+   ``create_oid_checker("<model_package>")``; it has the same interface and also
+   supports collect mode.
 
 Conformance Validation
 -----------------------
@@ -161,7 +153,8 @@ Combined Validation with Error Collection
 ------------------------------------------
 
 Use the ``validate()`` method to run all checks and collect every error
-instead of failing on the first one:
+instead of failing on the first one. Element order is always checked; the OID,
+conformance and business-rule layers run when you pass their checker:
 
 .. code-block:: python
 
@@ -186,8 +179,7 @@ instead of failing on the first one:
 What "every error" means per layer
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Each of the three layers enumerates its own problems rather than stopping at
-the first:
+Each layer enumerates its own problems rather than stopping at the first:
 
 * **Element order** — one :class:`~odmlib.exceptions.OdmlibElementOrderError`
   per misordered element. The walk continues into the children of a misordered
@@ -200,6 +192,10 @@ the first:
   :class:`~odmlib.exceptions.OdmlibConformanceError` per failing field, each
   carrying a dotted ``field_path`` (e.g. ``"ItemGroupDef.0.Name"``) and the
   complete raw dict on ``cerberus_errors``.
+* **Business rules** (``rule_checker=``) — one
+  :class:`~odmlib.exceptions.OdmlibBusinessRuleError` per error finding; warning
+  findings are issued as :class:`~odmlib.exceptions.OdmlibBusinessRuleWarning`
+  rather than collected. See `Business Rules (opt-in)`_.
 
 Because the number of errors is now unbounded, errors are best filtered by
 type rather than accessed by index:
@@ -246,9 +242,8 @@ mode when it is handed a checker that still holds state.
 
 .. note::
 
-   The deprecated ``rules/oid_ref.py`` ``OIDRef`` classes (removed in v0.3.0)
-   do not implement the collecting protocol and contribute at most **one**
-   error for the whole OID layer.  Use
+   A custom checker that does not implement the collecting protocol still
+   works, but contributes at most **one** error for the whole OID layer.  Use
    :func:`~odmlib.oid_generator.create_oid_checker` to get full reporting.
    :func:`~odmlib.exceptions.is_collecting_checker` tells you which you have.
 
@@ -278,6 +273,123 @@ non-conformant document has been loaded with validation bypassed.  After
 fixing known issues, use ``validate(collect_errors=True)`` to confirm all
 problems have been resolved.  See :doc:`permissive_loading` for the
 complete workflow.
+
+Business Rules (opt-in)
+-----------------------
+
+Some rules are stated only in the specification prose, and some XSD constraints cannot
+be represented by odmlib's descriptors (an ``xs:choice``, an exact count of children).
+The business-rule checker covers them. It is opt-in: **loading never runs it**, and
+``validate()`` runs it only when you pass ``rule_checker=``.
+
+.. code-block:: python
+
+    from odmlib import create_oid_checker, create_rule_checker
+
+    checker = create_rule_checker("odm_2_0")      # or "define_2_1"
+
+    # 1. collect every finding; raises nothing
+    if not checker.check(odm):
+        for finding in checker.findings:          # rule_id, severity, message, citation
+            print(finding)                        # ... and element_path
+
+    # 2. fail fast: raises OdmlibBusinessRuleError for the first error
+    odm.verify_business_rules(checker)
+
+    # 3. as the fourth layer of validate()
+    errors = odm.validate(collect_errors=True,
+                          oid_checker=create_oid_checker("odm_2_0"),
+                          rule_checker=checker)
+
+The ODM 2.0 rule set:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Rule
+     - Element
+     - Severity
+     - Checks
+   * - ODM20-M01
+     - ItemGroupData
+     - error
+     - ``ItemGroupRepeatKey`` is present exactly when the ItemGroupDef's ``Repeating``
+       is not ``No``. A row numbered by ``ItemGroupDataSeq`` needs no key.
+   * - ODM20-M02
+     - ItemData
+     - error
+     - no ``Value`` when ``IsNull="Yes"``
+   * - ODM20-D001
+     - AbsoluteTimingConstraint
+     - error
+     - exactly one of ``StudyEventGroupOID`` and ``StudyEventOID``
+   * - ODM20-D105
+     - TransitionTimingConstraint
+     - warning
+     - ``MethodOID`` is used: the spec forbids it together with ``TimepointTarget``,
+       which the XSD requires
+   * - ODM20-D107
+     - TranslatedText
+     - error / warning
+     - ``Type`` is ``text/plain`` or ``application/xhtml+xml`` and agrees with the
+       ``div`` markup
+   * - ODM20-X01
+     - FormalExpression
+     - error
+     - exactly one of ``Code`` and ``ExternalCodeLib`` (the XSD's ``xs:choice``)
+   * - ODM20-X02
+     - Association
+     - error
+     - exactly two ``KeySet`` children
+   * - ODM20-SC01, SC02
+     - SubClass, Class
+     - error
+     - ``ParentClass`` names the Class or another SubClass, and the hierarchy has no
+       cycle
+
+The Define-XML 2.1 rule set has the same SubClass checks, as ``DEF21-SC01`` and
+``DEF21-SC02``. That is deliberate. odmlib checks the *content* of the model: what the
+XSD cannot express, or what the spec states for an element and the metadata it refers
+to. Published conformance rule sets, such as the 225 CDISC Define-XML 2.1 rules, and
+checks on the file as written (line numbers, element order, undeclared content) belong
+to tools built on odmlib, such as defineutils' ``defineconform``.
+
+**Findings and skips.** ``check()`` fills ``checker.findings`` (also ``checker.errors``
+and ``checker.warnings``) in document order and returns ``True`` when no finding is an
+error. A rule that cannot be evaluated is not a finding: ODM20-M01 needs the
+ItemGroupDef, so for a file with clinical data but no metadata it is recorded in
+``checker.skipped``, with the reason. Supply the metadata to evaluate it:
+
+.. code-block:: python
+
+    checker = create_rule_checker("odm_2_0", metadata=metadata_odm)  # ODM, Study or MDV
+
+**Options.** ``select=`` and ``ignore=`` take rule IDs (an unknown ID raises
+:class:`~odmlib.exceptions.OdmlibTypeError`); ``warnings_as_errors=True`` makes warnings
+count as errors. A checker keeps no state between runs, so one instance can check many
+documents.
+
+**Custom rules.** :class:`~odmlib.business_rules.BusinessRuleChecker` accepts any
+sequence of :class:`~odmlib.business_rules.Rule` objects. A rule's ``check(element,
+ctx)`` yields a message, a ``(severity, message)`` tuple, or a
+:class:`~odmlib.business_rules.Skip`, and must read only ``element.__dict__`` so that it
+never changes the tree:
+
+.. code-block:: python
+
+    from odmlib.business_rules import BusinessRuleChecker, Rule
+
+    def odd_subject_keys(subject, ctx):
+        if subject.__dict__["SubjectKey"].startswith("TEST"):
+            yield f"test subject {subject.__dict__['SubjectKey']} in production data"
+
+    rule = Rule("SPONSOR-1", "SubjectData", "error", "No test subjects",
+                "Data management plan section 4.2", odd_subject_keys)
+    BusinessRuleChecker([rule]).check(odm)
+
+**Where the rules come from.** Most ODM 2.0 rules resolve a conflict between the
+specification and its XSD. odmlib follows the XSD; ``ODM20_SPEC_ISSUES.md`` in the
+odmlib repository records every conflict and how odmlib handles it.
 
 XML Schema (XSD) Validation
 ---------------------------
@@ -368,7 +480,19 @@ odmlib uses a custom exception hierarchy:
      - Element order does not match ODM specification
    * - :exc:`~odmlib.exceptions.OdmlibOIDError`
      - OID uniqueness or ref/def integrity failure
+   * - :exc:`~odmlib.exceptions.OdmlibBusinessRuleError`
+     - A business rule failed (``.rule_id``, ``.citation``, ``.severity``)
    * - :exc:`~odmlib.exceptions.OdmlibLoaderStateError`
      - Loader used before document opened
    * - :exc:`~odmlib.exceptions.OdmlibNamespaceError`
      - Invalid namespace URI or unregistered prefix
+
+Catch :exc:`~odmlib.exceptions.OdmlibError` to handle any odmlib failure, or one of
+the classes above for a single kind.
+
+.. versionchanged:: 0.3.0
+   No odmlib exception inherits from ``ValueError`` or ``TypeError`` any more. In
+   0.2.x the validation, loader-state and namespace errors were also ``ValueError``
+   and ``OdmlibTypeError`` was also a ``TypeError``. Replace ``except ValueError``
+   with ``except OdmlibValidationError`` (or a narrower class) and ``except
+   TypeError`` with ``except OdmlibTypeError``.

@@ -2,16 +2,17 @@
 
 Validates that:
 - Model introspection functions produce the expected results.
-- Dynamic mappings are consistent with (or better than) the manual oid_ref.py
-  mappings.
-- The DynamicOIDRef checker is a drop-in replacement for the manual OIDRef
-  classes, raising the same exceptions on the same inputs.
+- Dynamic mappings agree with the ref_def tables of the manual ``OIDRef``
+  classes that 0.3.0 removed (frozen below as ``MANUAL_REF_DEF_SNAPSHOT``),
+  except where the manual table was wrong.
+- The DynamicOIDRef checker raises the expected exceptions on bad input.
 - End-to-end OID validation on real documents works correctly.
 """
 import os
 import unittest
 
 import odmlib.ns_registry as NS
+from odmlib.exceptions import OdmlibOIDError
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "data")
 
@@ -197,8 +198,8 @@ class TestBuildRefDefMapping(unittest.TestCase):
         self.assertEqual(ref_def.get("LocationOID"), "Location")
         self.assertEqual(ref_def.get("PresentationOID"), "Presentation")
         # ArchiveLayoutOID is not declared in any ODM 1.3.2 model class attribute,
-        # so the dynamic checker correctly omits it (unlike the manual oid_ref.py
-        # which hard-coded it). ArchiveLayout exists as a class (OID-carrying
+        # so the dynamic checker correctly omits it (unlike the removed manual
+        # OIDRef, which hard-coded it). ArchiveLayout exists as a class (OID-carrying
         # element) but ArchiveLayoutOID does not appear as a ref attribute.
         self.assertIsNone(ref_def.get("ArchiveLayoutOID"))
 
@@ -276,20 +277,20 @@ class TestDynamicOIDRefBasicBehaviour(unittest.TestCase):
 
     def test_duplicate_oid_raises(self):
         self.checker.add_oid("IT.AGE", "ItemDef")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(OdmlibOIDError):
             self.checker.add_oid("IT.AGE", "ItemDef")
 
     def test_missing_ref_raises(self):
         # Add a reference to an OID that was never defined.
         self.checker.add_oid_ref("IT.MISSING", "ItemOID")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(OdmlibOIDError):
             self.checker.check_oid_refs()
 
     def test_type_mismatch_raises(self):
         # CL.SEX is a CodeList OID, but ItemOID should reference ItemDef.
         self.checker.add_oid("CL.SEX", "CodeList")
         self.checker.add_oid_ref("CL.SEX", "ItemOID")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(OdmlibOIDError):
             self.checker.check_oid_refs()
 
     def test_skip_attr_ignores_ref(self):
@@ -382,13 +383,64 @@ class TestDynamicOIDRefODM20(unittest.TestCase):
         self.assertIn("EpochOID", self.checker.ref_def)
         self.assertEqual(self.checker.ref_def["EpochOID"], "Epoch")
 
-    def test_skipped_attrs_not_in_oid_ref(self):
-        """Complex workflow OIDs in skip list should not appear in oid_ref."""
-        for attr in ("StartOID", "SourceOID", "TargetOID", "EndOID"):
-            # These are in skip_attr, so add_oid_ref should silently ignore.
-            self.checker.add_oid_ref("SOME.OID", attr)
-        # No exception on check.
+    def test_only_file_level_oids_are_skipped(self):
+        """Since 0.3.0 the workflow and timing references are checked (plan §4A, O8)."""
+        self.assertEqual(sorted(self.checker.skip_attr), ["FileOID", "PriorFileOID"])
+        for attr in ("StartOID", "SourceOID", "TargetOID", "EndOID", "StructuralElementOID",
+                     "PredecessorOID", "SuccessorOID", "TargetTransitionOID"):
+            self.assertIn(attr, self.checker.oid_ref)
+
+    def test_file_level_oids_are_still_ignored(self):
+        self.checker.add_oid_ref("F.OTHER", "PriorFileOID")
         self.assertTrue(self.checker.check_oid_refs())
+
+    def test_any_of_targets_match_the_specification(self):
+        """The ODM v2.0 spec (as transcribed in the DataExchange-ODM-LinkML model)."""
+        structural = ("StudyEventGroupDef", "StudyEventDef", "ItemGroupDef", "ItemDef")
+        self.assertEqual(self.checker.ref_def_any_of, {
+            "StartOID": structural,
+            "EndOID": structural,
+            "SourceOID": structural + ("Branching",),
+            "TargetOID": structural + ("Branching",),
+            "PredecessorOID": structural,
+            "SuccessorOID": structural,
+            "StructuralElementOID": ("Study", "Epoch") + structural,
+        })
+        self.assertEqual(self.checker.ref_def["TargetTransitionOID"], "Transition")
+        for attr in self.checker.ref_def_any_of:
+            self.assertNotIn(attr, self.checker.ref_def)
+
+    def test_any_of_reference_accepts_each_allowed_type(self):
+        self.checker.add_oid("BR.1", "Branching")
+        self.checker.add_oid("SE.1", "StudyEventDef")
+        self.checker.add_oid_ref("BR.1", "TargetOID")
+        self.checker.add_oid_ref("SE.1", "TargetOID")
+        self.assertTrue(self.checker.check_oid_refs())
+
+    def test_any_of_reference_rejects_another_type(self):
+        self.checker.add_oid("BR.1", "Branching")
+        self.checker.add_oid_ref("BR.1", "StartOID")
+        with self.assertRaises(OdmlibOIDError) as ctx:
+            self.checker.check_oid_refs()
+        self.assertIn("StartOID must point at one of StudyEventGroupDef", str(ctx.exception))
+        self.assertIn("defined on a Branching", str(ctx.exception))
+
+    def test_any_of_table_is_inert_for_other_models(self):
+        from odmlib.oid_generator import create_oid_checker
+        for package in ("odm_1_3_2", "define_2_0", "define_2_1", "arm_1_0"):
+            self.assertEqual(create_oid_checker(package).ref_def_any_of, {}, package)
+
+    def test_any_of_targets_are_listed_in_def_ref(self):
+        self.assertEqual(self.checker.def_ref["Branching"], ["SourceOID", "TargetOID"])
+        self.assertIn("StructuralElementOID", self.checker.def_ref["Epoch"])
+
+    def test_branching_reached_through_target_oid_is_not_an_orphan(self):
+        self.checker.add_oid("BR.1", "Branching")
+        self.checker.add_oid("BR.2", "Branching")
+        self.checker.add_oid_ref("BR.1", "TargetOID")
+        orphans = self.checker.check_unreferenced_oids()
+        self.assertNotIn("BR.1", orphans)
+        self.assertEqual(orphans["BR.2"], "SourceOID")
 
     def test_valid_workflow_ref(self):
         self.checker.add_oid("WF.001", "WorkflowDef")
@@ -503,30 +555,6 @@ class TestEndToEndODM132(unittest.TestCase):
         result = checker.check_oid_refs()
         self.assertTrue(result)
 
-    def test_dynamic_collects_same_oids_as_manual(self):
-        """Dynamic checker should register the same OID set as the manual checker."""
-        import warnings
-        from odmlib.oid_generator import create_oid_checker
-
-        # --- manual checker ---
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            import odmlib.odm_1_3_2.rules.oid_ref as MANUAL
-            manual_checker = MANUAL.OIDRef()
-
-        self._build_simple_mdv().verify_oids(manual_checker)
-
-        # --- dynamic checker ---
-        dynamic_checker = create_oid_checker("odm_1_3_2")
-        self._build_simple_mdv().verify_oids(dynamic_checker)
-
-        # Both should have registered the same OID definitions.
-        self.assertEqual(
-            set(manual_checker.oid.keys()),
-            set(dynamic_checker.oid.keys()),
-            "Dynamic and manual checkers collected different OID sets.",
-        )
-
 
 class TestEndToEndDefine21(unittest.TestCase):
     """End-to-end OID validation using a programmatic Define-XML 2.1 MetaDataVersion.
@@ -575,29 +603,6 @@ class TestEndToEndDefine21(unittest.TestCase):
         mdv.verify_oids(checker)
         result = checker.check_oid_refs()
         self.assertTrue(result)
-
-    def test_dynamic_collects_same_oids_as_manual(self):
-        """Dynamic and manual checkers should register the same OID set."""
-        import warnings
-        from odmlib.oid_generator import create_oid_checker
-
-        # --- manual checker ---
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            import odmlib.define_2_1.rules.oid_ref as MANUAL
-            manual_checker = MANUAL.OIDRef()
-
-        self._build_simple_define_mdv().verify_oids(manual_checker)
-
-        # --- dynamic checker ---
-        dynamic_checker = create_oid_checker("define_2_1")
-        self._build_simple_define_mdv().verify_oids(dynamic_checker)
-
-        self.assertEqual(
-            set(manual_checker.oid.keys()),
-            set(dynamic_checker.oid.keys()),
-            "Dynamic and manual Define-XML 2.1 checkers collected different OID sets.",
-        )
 
 
 class TestEndToEndDefine20(unittest.TestCase):
@@ -651,47 +656,114 @@ class TestEndToEndODM20(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Deprecation warning tests for manual OIDRef
+# The manual OIDRef classes (removed in 0.3.0)
 # ---------------------------------------------------------------------------
 
-class TestManualOIDRefDeprecation(unittest.TestCase):
-    """Verify that the legacy manual OIDRef classes emit deprecation warnings."""
+#: ``ref_def`` of each manual ``rules/oid_ref.py`` ``OIDRef`` class, frozen
+#: verbatim before 0.3.0 deleted them. ``create_oid_checker()`` replaced them, so
+#: it must honour every entry except those in MANUAL_REF_DEF_DIVERGENCES.
+MANUAL_REF_DEF_SNAPSHOT: dict[str, dict[str, str]] = {
+    "odm_1_3_2": {
+        "ArchiveLayoutOID": "ArchiveLayout",
+        "CodeListOID": "CodeList",
+        "CollectionExceptionConditionOID": "ConditionDef",
+        "FormOID": "FormDef",
+        "ItemGroupOID": "ItemGroupDef",
+        "ItemOID": "ItemDef",
+        "LocationOID": "Location",
+        "MeasurementUnitOID": "MeasurementUnit",
+        "MetaDataVersionOID": "MetaDataVersion",
+        "MethodOID": "MethodDef",
+        "PresentationOID": "Presentation",
+        "SignatureOID": "Signature",
+        "StudyEventOID": "StudyEventDef",
+        "StudyOID": "Study",
+        "UserOID": "User",
+    },
+    "define_2_0": {
+        "ArchiveLocationID": "leaf",
+        "CodeListOID": "CodeList",
+        "CommentOID": "CommentDef",
+        "ItemOID": "ItemDef",
+        "MethodOID": "MethodDef",
+        "ValueListOID": "ValueListDef",
+        "WhereClauseOID": "WhereClauseDef",
+        "leafID": "leaf",
+    },
+    "define_2_1": {
+        "ArchiveLocationID": "leaf",
+        "CodeListOID": "CodeList",
+        "CommentOID": "CommentDef",
+        "ItemOID": "ItemDef",
+        "MethodOID": "MethodDef",
+        "StandardOID": "Standard",
+        "ValueListOID": "ValueListDef",
+        "WhereClauseOID": "WhereClauseDef",
+        "leafID": "leaf",
+    },
+}
 
-    def setUp(self):
-        _make_odm_132_namespace()
+#: ``skip_attr`` of the same classes, frozen alongside.
+MANUAL_SKIP_ATTR_SNAPSHOT: dict[str, list[str]] = {
+    "odm_1_3_2": ["FileOID", "PriorFileOID"],
+    "define_2_0": ["FileOID", "PriorFileOID", "StudyOID", "MetaDataVersionOID", "ItemGroupOID"],
+    "define_2_1": ["FileOID", "PriorFileOID", "StudyOID", "MetaDataVersionOID", "ItemGroupOID"],
+}
 
-    def test_odm_132_oid_ref_warns(self):
-        import warnings
-        # Force warning to fire even if already seen in this process.
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            import odmlib.odm_1_3_2.rules.oid_ref as OID_REF
-            OID_REF.OIDRef()
-        dep_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-        self.assertTrue(
-            len(dep_warnings) > 0,
-            "Expected a DeprecationWarning when instantiating the manual OIDRef.",
-        )
+#: Entries where the manual table was wrong and the dynamic checker differs on purpose.
+MANUAL_REF_DEF_DIVERGENCES: dict[tuple[str, str], str] = {
+    ("odm_1_3_2", "ArchiveLayoutOID"):
+        "unreachable: the attribute is on FormData/ArchiveLayoutRef, which odmlib's "
+        "ODM 1.3.2 model does not have, so no loaded document can carry it",
+    ("odm_1_3_2", "SignatureOID"):
+        "SignatureRef/@SignatureOID names an AdminData SignatureDef; ClinicalData's "
+        "Signature has no OID. The dynamic checker maps it to SignatureDef",
+}
 
-    def test_define_21_oid_ref_warns(self):
-        import warnings
-        _make_define_21_namespace()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            import odmlib.define_2_1.rules.oid_ref as OID_REF
-            OID_REF.OIDRef()
-        dep_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-        self.assertTrue(len(dep_warnings) > 0)
 
-    def test_define_20_oid_ref_warns(self):
-        import warnings
-        _make_define_20_namespace()
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            import odmlib.define_2_0.rules.oid_ref as OID_REF
-            OID_REF.OIDRef()
-        dep_warnings = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-        self.assertTrue(len(dep_warnings) > 0)
+class TestManualOIDRefRemoved(unittest.TestCase):
+    """0.3.0 removed the deprecated manual OIDRef classes; create_oid_checker() replaces them."""
+
+    PACKAGES = ("odm_1_3_2", "define_2_0", "define_2_1")
+
+    def test_manual_oid_ref_modules_removed(self):
+        import importlib
+        import importlib.util
+        for pkg in self.PACKAGES:
+            with self.subTest(package=pkg):
+                self.assertIsNone(importlib.util.find_spec(f"odmlib.{pkg}.rules.oid_ref"))
+                # the rest of the rules package stays
+                rules = importlib.import_module(f"odmlib.{pkg}.rules.metadata_schema")
+                self.assertTrue(hasattr(rules, "MetadataSchema"))
+
+    def test_dynamic_checker_honours_the_manual_tables(self):
+        """Every frozen manual entry resolves the same way, bar the documented divergences."""
+        from odmlib.oid_generator import create_oid_checker
+        disagreements = set()
+        for pkg, table in MANUAL_REF_DEF_SNAPSHOT.items():
+            checker = create_oid_checker(pkg)
+            for attr, target in table.items():
+                allowed = checker.ref_def_any_of.get(attr)
+                ok = (target in allowed) if allowed else checker.ref_def.get(attr) == target
+                if not ok:
+                    disagreements.add((pkg, attr))
+        self.assertEqual(
+            (disagreements - set(MANUAL_REF_DEF_DIVERGENCES),
+             set(MANUAL_REF_DEF_DIVERGENCES) - disagreements),
+            (set(), set()),
+            "(new disagreements with the removed manual tables, stale divergence entries)")
+
+    def test_divergences_resolve_as_documented(self):
+        from odmlib.oid_generator import create_oid_checker
+        checker = create_oid_checker("odm_1_3_2")
+        self.assertNotIn("ArchiveLayoutOID", checker.ref_def)
+        self.assertEqual(checker.ref_def["SignatureOID"], "SignatureDef")
+
+    def test_skip_attrs_match_the_manual_classes(self):
+        from odmlib.oid_generator import create_oid_checker
+        for pkg, expected in MANUAL_SKIP_ATTR_SNAPSHOT.items():
+            with self.subTest(package=pkg):
+                self.assertEqual(sorted(create_oid_checker(pkg).skip_attr), sorted(expected))
 
 
 # ---------------------------------------------------------------------------
@@ -713,40 +785,6 @@ class TestPackageLevelImports(unittest.TestCase):
         checker = odmlib.create_oid_checker("odm_1_3_2")
         from odmlib.oid_generator import DynamicOIDRef
         self.assertIsInstance(checker, DynamicOIDRef)
-
-
-# ---------------------------------------------------------------------------
-# Trailing-space bug fix regression test
-# ---------------------------------------------------------------------------
-
-class TestTrailingSpaceBugFixed(unittest.TestCase):
-    """Verify that the trailing space bugs in odm_1_3_2 oid_ref.py are fixed."""
-
-    def setUp(self):
-        _make_odm_132_namespace()
-
-    def test_signature_oid_no_trailing_space(self):
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            import odmlib.odm_1_3_2.rules.oid_ref as OID_REF
-            checker = OID_REF.OIDRef()
-        # "SignatureOID " with trailing space should be gone.
-        for ref_list in checker.def_ref.values():
-            for ref in ref_list:
-                self.assertEqual(ref, ref.strip(),
-                                 f"Trailing space found in def_ref: '{ref}'")
-
-    def test_item_oid_no_trailing_space(self):
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            import odmlib.odm_1_3_2.rules.oid_ref as OID_REF
-            checker = OID_REF.OIDRef()
-        keyset_refs = checker.def_ref.get("KeySet", [])
-        for ref in keyset_refs:
-            self.assertEqual(ref, ref.strip(),
-                             f"Trailing space found in KeySet def_ref: '{ref}'")
 
 
 class TestRoleCodeListOIDResolution(unittest.TestCase):
@@ -772,21 +810,6 @@ class TestRoleCodeListOIDResolution(unittest.TestCase):
         ref_def = self._get_mapping("define_2_1")
         self.assertIn("RoleCodeListOID", ref_def)
         self.assertEqual(ref_def["RoleCodeListOID"], "CodeList")
-
-
-class TestSignatureOIDManualMapping(unittest.TestCase):
-    """Verify SignatureOID maps to Signature (not SignatureRef) in manual oid_ref (Step 3b fix)."""
-
-    def setUp(self):
-        _make_odm_132_namespace()
-
-    def test_signature_oid_maps_to_signature(self):
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            import odmlib.odm_1_3_2.rules.oid_ref as OID_REF
-            checker = OID_REF.OIDRef()
-        self.assertEqual(checker.ref_def["SignatureOID"], "Signature")
 
 
 class TestAddOidRefUnknownAttr(unittest.TestCase):
@@ -852,6 +875,21 @@ class TestODM20ResolvedAndUnresolvedRefs(unittest.TestCase):
             self.assertEqual(self.checker.ref_def.get(attr), target,
                              f"{attr} should resolve to {target} in ODM 2.0")
 
+    def test_odm2_resolved_v030_refs(self):
+        """Refs that began resolving in v0.3.0 (crfutils plan §4A, O6).
+
+        ``UnitsItemOID`` and ``PartOfOrganizationOID`` need overrides because the
+        naming convention finds no ``UnitsItemDef``/``PartOfOrganization`` class.
+        ``ArchiveLocationID`` and ``SourceItem/@leafID`` were wired only to
+        Define-XML's lower-case ``leaf``; ODM 2.0 spells it ``Leaf``.
+        """
+        for attr, target in (("UnitsItemOID", "ItemDef"),
+                             ("PartOfOrganizationOID", "Organization"),
+                             ("ArchiveLocationID", "Leaf"),
+                             ("leafID", "Leaf")):
+            self.assertEqual(self.checker.ref_def.get(attr), target,
+                             f"{attr} should resolve to {target} in ODM 2.0")
+
     def test_odm2_unresolved_refs(self):
         """Refs that intentionally do NOT resolve (no matching Def class).
 
@@ -860,12 +898,104 @@ class TestODM20ResolvedAndUnresolvedRefs(unittest.TestCase):
         from unresolved to resolved.
         """
         expected_unresolved = [
-            "PresentationOID", "UnitsItemOID",
+            "PresentationOID",
         ]
         for attr in expected_unresolved:
             self.assertNotIn(attr, self.checker.ref_def,
                              f"{attr} should NOT be resolved in ODM 2.0 "
                              f"(no target Def class in the model)")
+
+
+
+class TestODM20ClinicalDataOIDs(unittest.TestCase):
+    """The references ODM 2.0 ClinicalData added in v0.3.0 (plan P4b)."""
+
+    def setUp(self):
+        _make_odm_20_namespace()
+
+    @staticmethod
+    def _clinical(*items, queries=()):
+        import odmlib.odm_2_0.model as ODM2
+        group = ODM2.ItemGroupData(ItemGroupOID="IG.1")
+        group.ItemData = [ODM2.ItemData(ItemOID=oid, Value=[ODM2.Value(_content="1")])
+                          for oid in items]
+        for oid in queries:
+            query = ODM2.Query(OID=oid, Source="System", State="Open",
+                               LastUpdateDatetime="2026-01-01T00:00:00")
+            query.Value = ODM2.Value(_content="check")
+            group.ItemData[0].Query.append(query)
+        event = ODM2.StudyEventData(StudyEventOID="SE.1", ItemGroupData=[group])
+        subject = ODM2.SubjectData(SubjectKey="001", StudyEventData=[event])
+        subject.InvestigatorRef = ODM2.InvestigatorRef(UserOID="USR.1")
+        return ODM2.ClinicalData(StudyOID="ST.1", MetaDataVersionOID="MDV.1",
+                                 SubjectData=[subject])
+
+    @classmethod
+    def _document(cls, with_metadata=True, with_admin=True, **kwargs):
+        import odmlib.odm_2_0.model as ODM2
+        odm = ODM2.ODM(FileType="Snapshot", FileOID="F.1", CreationDateTime="2026-01-01T00:00:00",
+                       ClinicalData=[cls._clinical("IT.1", **kwargs)])
+        if with_metadata:
+            mdv = ODM2.MetaDataVersion(OID="MDV.1", Name="MDV")
+            mdv.StudyEventDef = [ODM2.StudyEventDef(OID="SE.1", Name="SE", Repeating="No",
+                                                    Type="Scheduled")]
+            mdv.ItemGroupDef = [ODM2.ItemGroupDef(OID="IG.1", Name="IG", Repeating="No",
+                                                  Type="Form")]
+            mdv.ItemDef = [ODM2.ItemDef(OID="IT.1", Name="IT", DataType="text")]
+            odm.Study = [ODM2.Study(OID="ST.1", StudyName="S", ProtocolName="P",
+                                    MetaDataVersion=[mdv])]
+        if with_admin:
+            odm.AdminData = [ODM2.AdminData(User=[ODM2.User(OID="USR.1")])]
+        return odm
+
+    def test_odm_20_clinical_ref_def_mappings(self):
+        """Every new reference resolves by the naming convention, with no override."""
+        from odmlib.oid_generator import _REF_DEF_OVERRIDES, create_oid_checker
+        expected = {
+            "UserOID": "User", "LocationOID": "Location", "SignatureOID": "SignatureDef",
+            "CodeListOID": "CodeList", "ItemGroupOID": "ItemGroupDef", "ItemOID": "ItemDef",
+            "StudyEventOID": "StudyEventDef", "StudyOID": "Study",
+            "MetaDataVersionOID": "MetaDataVersion",
+        }
+        ref_def = create_oid_checker("odm_2_0").ref_def
+        self.assertEqual({attr: ref_def.get(attr) for attr in expected}, expected)
+        self.assertEqual(set(expected) & set(_REF_DEF_OVERRIDES), set())
+
+    def test_query_oid_uniqueness_checked_but_never_unreferenced(self):
+        from odmlib.oid_generator import create_oid_checker
+        checker = create_oid_checker("odm_2_0")
+        self.assertIn("Query", checker.skip_elem)
+        document = self._document(queries=("Q.1", "Q.2"))
+        self.assertTrue(document.verify_oids(checker))
+        unreferenced = document.unreferenced_oids(checker)
+        self.assertNotIn("Q.1", unreferenced)
+        self.assertNotIn("Q.2", unreferenced)
+        # a Query OID is unique like any other: twice, or shared with a definition
+        for queries in (("Q.1", "Q.1"), ("IT.1",)):
+            with self.subTest(queries=queries):
+                with self.assertRaisesRegex(OdmlibOIDError, "is not unique"):
+                    self._document(queries=queries).verify_oids(create_oid_checker("odm_2_0"))
+
+    def test_clinical_only_file_passes_with_data_only_skip(self):
+        from odmlib.oid_generator import create_oid_checker
+        from odmlib.oid_generator_config import ODM_20_DATA_ONLY_SKIP_ATTRS
+        data_only = self._document(with_metadata=False)
+        with self.assertRaisesRegex(OdmlibOIDError, "not found"):
+            data_only.verify_oids(create_oid_checker("odm_2_0"))
+        checker = create_oid_checker("odm_2_0", extra_skip_attrs=ODM_20_DATA_ONLY_SKIP_ATTRS)
+        self.assertTrue(data_only.verify_oids(checker))
+        # references into AdminData are still checked
+        no_admin = self._document(with_metadata=False, with_admin=False)
+        with self.assertRaisesRegex(OdmlibOIDError, "USR.1"):
+            no_admin.verify_oids(create_oid_checker(
+                "odm_2_0", extra_skip_attrs=ODM_20_DATA_ONLY_SKIP_ATTRS))
+
+    def test_data_only_skip_does_not_change_the_default(self):
+        from odmlib.oid_generator_config import ODM_20_DATA_ONLY_SKIP_ATTRS, get_skip_config
+        skip_attrs, skip_elems = get_skip_config("odm_2_0")
+        self.assertEqual((skip_attrs, skip_elems), (["FileOID", "PriorFileOID"], ["ODM", "Query"]))
+        self.assertEqual(set(ODM_20_DATA_ONLY_SKIP_ATTRS) & {"UserOID", "LocationOID", "SignatureOID"},
+                         set())
 
 
 if __name__ == "__main__":

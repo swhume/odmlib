@@ -161,6 +161,51 @@ Use :meth:`~odmlib.odm_element.ODMElement.find_by` for multi-attribute search:
 
     item = mdv.find_by("ItemDef", OID="IT.AGE", DataType="integer")
 
+All three search only the **direct** children named in the first argument, not
+the whole subtree: ``mdv.find("ItemDef", ...)`` looks at the MetaDataVersion's
+``ItemDef`` list.
+
+Matching by pattern or predicate
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The value to match can also be a compiled regular expression or a callable:
+
+.. code-block:: python
+
+    import re
+
+    # A pattern must match the whole value; an unset attribute never matches
+    ae_items = mdv.find_all("ItemDef", "OID", re.compile(r"IT\.AE\..+"))
+    item = mdv.find_by("ItemDef", Name=re.compile("^AE", re.I))
+
+    # A predicate is called with the stored value (None when unset)
+    long_items = mdv.find_all("ItemDef", "Length", lambda v: v is not None and v > 8)
+
+Numbers are matched against their ``str()`` form. A plain string is still
+compared exactly, so ``mdv.find("ItemDef", "OID", "IT.X.(A|B)")`` looks for that
+literal OID.
+
+.. versionadded:: 0.3.0
+   Compiled patterns and callables as search values.
+
+Reading Children in Document Order
+----------------------------------
+
+:meth:`~odmlib.odm_element.ODMElement.children` returns an element's child
+elements in the order they are written to XML, optionally filtered by name.
+Use it where ODM 2.0 lets two child types alternate -- an ``ItemGroupDef``'s
+``ItemRef`` and ``ItemGroupRef``, for example -- because the per-type lists
+cannot tell you how they interleave:
+
+.. code-block:: python
+
+    form = mdv.find("ItemGroupDef", "OID", "IG.DM")
+    for child in form.children("ItemRef", "ItemGroupRef"):
+        print(type(child).__name__, getattr(child, "ItemOID", None)
+              or child.ItemGroupOID)
+
+A loaded element keeps the order of its source document (new in v0.3.0).
+
 Loading Multiple MetaDataVersions
 -----------------------------------
 
@@ -171,6 +216,64 @@ parameter to access others:
 
     mdv_0 = loader.MetaDataVersion(idx=0)  # First version
     mdv_1 = loader.MetaDataVersion(idx=1)  # Second version
+
+Reading ODM 2.0 Clinical Data
+-----------------------------
+
+An ODM 2.0 document's ``ClinicalData``, ``ReferenceData`` and ``Association`` load with
+the rest of it, strictly: a defect in the clinical data fails the load (load with
+``permissive()`` to inspect such a file). To load one on its own, use the loader
+accessors:
+
+.. code-block:: python
+
+    import odmlib.loader as LD
+    import odmlib.odm_loader as OL
+
+    loader = LD.ODMLoader(OL.XMLODMLoader(model_package="odm_2_0"))
+    loader.open_odm_document("data.xml")
+    clinical = loader.ClinicalData(idx=0)      # also loader.ReferenceData(idx=0)
+
+The ODM 2.0 shape is not ODM 1.3.2's:
+
+- there is no ``FormData``: a ``StudyEventData`` holds ``ItemGroupData`` directly, and a
+  form is the outermost ``ItemGroupData``;
+- an ``ItemGroupData`` can hold nested ``ItemGroupData`` as well as ``ItemData``, in
+  either order;
+- values are ``Value`` child elements, ordered by ``SeqNum``, not an ``ItemData/@Value``
+  attribute; an ``ItemData`` with ``IsNull="Yes"`` has none;
+- ``AuditRecord``, ``Signature`` and ``Annotation`` follow the data children at every
+  level, then ``Query``; there are no ``AuditRecords``/``Signatures``/``Annotations``
+  containers.
+
+``ClinicalData``, ``SubjectData``, ``StudyEventData`` and ``ItemGroupData`` iterate one
+level down and are always truthy. Walk nested groups with ``children()``, which returns
+them in document order:
+
+.. code-block:: python
+
+    def items(group):
+        for child in group.children("ItemGroupData", "ItemData"):
+            if type(child).__name__ == "ItemGroupData":
+                yield from items(child)
+            else:
+                yield child
+
+    for subject in clinical:                   # SubjectData
+        for event in subject:                  # StudyEventData
+            for form in event:                 # ItemGroupData
+                for item in items(form):
+                    values = [v._content for v in item.Value]
+                    print(subject.SubjectKey, item.ItemOID, values or item.IsNull)
+
+For a table, :func:`odmlib.dataframe.clinical_data_to_dataframe` gives one row per
+``ItemGroupData`` of a given ItemGroupDef (see :doc:`interoperability`).
+
+**Checking a data-only file.** A file that carries clinical data but not its metadata
+leaves every ``ItemOID`` and ``ItemGroupOID`` unresolved. Check it with
+``create_oid_checker("odm_2_0", extra_skip_attrs=oid_generator_config.ODM_20_DATA_ONLY_SKIP_ATTRS)``,
+and give the business-rule checker the metadata with
+``create_rule_checker("odm_2_0", metadata=metadata_root)``; see :doc:`validation`.
 
 Loading JSON Documents
 -----------------------
@@ -183,6 +286,14 @@ Loading JSON Documents
     loader = LD.ODMLoader(OL.JSONODMLoader(model_package="odm_1_3_2"))
     loader.open_odm_document("study.json")
     odm = loader.root()
+
+A document loaded from JSON is the same object tree as one loaded from XML, with one
+exception: the ODM 2.0 JSON representation keeps one array per element type, so where the
+XSD lets two child types alternate (``ItemGroupDef``'s ``ItemRef``/``ItemGroupRef``,
+``ItemGroupData``'s ``ItemData``/``ItemGroupData``, ...) their relative order is not
+carried. The children come back grouped by type, in model order. Set ``OrderNumber`` on
+``ItemRef`` and ``ItemGroupRef`` when the display order matters; see
+:doc:`creating_documents`.
 
 Converting Loaded Documents
 ----------------------------

@@ -7,6 +7,681 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Planned for 0.3.0. These changes make the ODM v2.0 model load real CRF metadata strictly
+and faithfully, which `crfutils` (`crfrefs`, `crfmetrics`) depends on; they are items
+O1–O9 of §4A of the crfutils plan. Every ODM v2.0 file found locally — the
+DataExchange-ODM examples, the odmlib_examples data and a generated 14-form CRF, 24
+in all — now loads in strict mode, keeps its child order, and re-serializes to a
+document that validates against the bundled XSD. With 0.2.1, four of them failed to load.
+
+### Fixed — schema-valid ODM 2.0 documents that failed a strict load
+
+- **An empty `TranslatedText` loads.** `<TranslatedText xml:lang="en" Type="text/plain"/>`
+  raised `OdmlibRequiredAttributeError: Missing required keyword argument _content`, though
+  the XSD types the element as mixed content that may be empty. `Result_ODMv2.xml` alone
+  has 148 of them. `_content` is now optional on `TranslatedText`, and for the same reason
+  on `CheckValue`, `Code` and the fifteen text-only AdminData and signature elements
+  (`UserName`, `Prefix`, `Suffix`, `FullName`, `GivenName`, `FamilyName`, `StreetName`,
+  `HouseNumber`, `City`, `StateProv`, `Country`, `PostalCode`, `OtherText`, `Meaning`,
+  `LegalReason`).
+- **`AbsoluteTimingConstraint/@TimepointTarget` accepts the XSD's whole type.** The XSD
+  allows any full or partial date, time or datetime (`2021-01-01`, `2021-01`, `09:00`,
+  `2021-01-01T09:00:00Z`, or empty); odmlib accepted only the dash-placeholder form
+  (`2021---15T-:05:-`), rejecting 14 of 18 values in the examples, including
+  `SimpleTimingConstraints.xml`'s `2021-01-01`. It now uses the new `T.TimepointString`.
+- **Whitespace is a value in a text-only element.** The XML loader dropped whitespace-only
+  text, so `<CheckValue> </CheckValue>` lost its value (a space) and, with `_content`
+  required, failed to load. Whitespace-only text is now kept for a class that models
+  `_content` when the element has no child elements; before a child element it is still
+  treated as indentation. This applies to every model `XMLODMLoader` loads (ODM 1.3.2,
+  ODM 2.0, Dataset-XML and CT-XML).
+- **`xsi:schemaLocation` no longer breaks a load.** It raised
+  `OdmlibTypeError: ODM does not have a defined attribute schemaLocation`. The ODM 2.0
+  `ODM` class gains `schemaLocation`, as in the ODM 1.3.2, Define-XML, CT and Dataset-XML
+  models, so it round-trips (written as `xs:schemaLocation`). Any other `xsi:*` attribute
+  that a class does not model — `xsi:noNamespaceSchemaLocation`, `xsi:type` — is now
+  ignored on load in every model instead of raising; XML Schema allows them on any element.
+
+### Fixed — interleaved children kept their types but lost their order
+
+- **ODM 2.0 `ItemGroupDef` keeps the order of its `ItemGroupRef`/`ItemRef` children**, and
+  `StudyEventGroupDef` (`StudyEventGroupRef`/`StudyEventRef`) and `WorkflowDef`
+  (`Transition`/`Branching`) keep theirs. The XSD lets each pair alternate freely; odmlib
+  stored them as two lists and wrote every member of the first before the second. Nothing
+  was raised and the output stayed schema-valid, but for a form without OrderNumbers it
+  **changed the question order**: `Demographics_RACE_check_all_that_apply.xml`'s three
+  ItemRefs and nested race group reloaded group-first.
+
+  The two lists are now views onto one ordered sequence (new module `odmlib.interleave`).
+  A loaded element keeps its document order and writes it back unchanged; the per-type
+  lists read, iterate and compare exactly as before. Read the combined order with the new
+  `children()`:
+
+  ```python
+  igd.children("ItemRef", "ItemGroupRef")   # [ItemRef, ItemRef, ItemRef, ItemGroupRef, ItemRef]
+  ```
+
+  **Behaviour change for built documents:** a child appended to either list goes after
+  every existing child, so an `ItemGroupDef` built by alternating appends is now written in
+  that order. 0.2.x wrote all its ItemGroupRefs first. Both are XSD-valid. `insert()`
+  places a child before the next child of its own type; `sort()`/`reverse()` reorder one
+  type without changing the interleaving pattern. To reorder across types, clear both lists
+  and append in the order you want. `verify_order()` and `validate()` accept the members of
+  one group in either order. ODM 2.0 JSON keeps one array per type, so a JSON round trip
+  writes the group in model order. The members are declared with the new `group=`
+  argument of `ODMListObject`.
+
+### Fixed — four ODM 2.0 references were never checked
+
+- **`create_oid_checker("odm_2_0")` resolves `ItemRef/@UnitsItemOID` (→ `ItemDef`),
+  `Organization/@PartOfOrganizationOID` (→ `Organization`), `ItemGroupDef/@ArchiveLocationID`
+  and `SourceItem/@leafID` (→ `Leaf`).** The first two did not follow the naming convention
+  and had no override; the last two were wired only to Define-XML's lower-case `leaf`. A
+  dangling value in any of them was never reported. The ID-based pairs now list candidate
+  classes in preference order, so Define-XML still resolves to `leaf`.
+
+### Fixed — ODM 2.0 workflow and timing references were never checked
+
+- **The eight workflow and timing references are now checked.** They were in
+  `ODM_20_SKIP_ATTRS` because their targets were not known, so a dangling or mistyped
+  value passed silently. The allowed targets come from the ODM v2.0 specification, as
+  transcribed in the LinkML model of ODM v2.0 (cdisc-org/DataExchange-ODM-LinkML,
+  `ODM.yaml`):
+
+  | Attribute (element) | Must reference one of |
+  |---|---|
+  | `StartOID` (WorkflowStart), `EndOID` (WorkflowEnd) | StudyEventGroupDef, StudyEventDef, ItemGroupDef, ItemDef |
+  | `SourceOID`, `TargetOID` (Transition) | the same four, or Branching |
+  | `PredecessorOID`, `SuccessorOID` (RelativeTimingConstraint) | StudyEventGroupDef, StudyEventDef, ItemGroupDef, ItemDef |
+  | `StructuralElementOID` (DurationTimingConstraint) | Study, Epoch, StudyEventGroupDef, StudyEventDef, ItemGroupDef, ItemDef |
+  | `TargetTransitionOID` (TargetTransition, DefaultTransition) | Transition |
+
+  `TargetTransitionOID` is an ordinary entry in `checker.ref_def`. The seven multi-target
+  references are in a new `checker.ref_def_any_of` (`{attribute: (class, ...)}`), so
+  `ref_def` values stay strings; `def_ref` lists them under each class they allow. A
+  reference to the wrong kind of element reports "OID reference for attribute X must point
+  at one of ...". For ODM 2.0 only `FileOID` and `PriorFileOID` are still skipped.
+
+  **Behaviour change:** documents with bad workflow references now report errors. Among
+  the DataExchange-ODM examples that adds exactly four: a dangling `SourceOID` in
+  Columbia-Suicide_Severity_Scale_ODMv2.xml, dangling `EndOID`s in Timing_LZZT_Example_ODM.xml
+  and Inclusion_Exclusion_Simple_Workflow.xml, and in the latter a `DefaultTransition`
+  pointing at a StudyEventGroupDef instead of a Transition.
+
+### Added — XHTML in ODM 2.0 `TranslatedText`
+
+- **`TranslatedText.div` keeps an `xhtml:div` child instead of dropping it on load.** The
+  div — and any text after it — is held as one markup string; text before it stays in
+  `_content`. Both round-trip through XML and JSON:
+
+  ```python
+  TranslatedText(lang="en", Type="application/xhtml+xml",
+                 div='<div xmlns="http://www.w3.org/1999/xhtml"><p>Systolic <b>BP</b></p></div>')
+  ```
+
+  The string declares its own XHTML namespace and is written back as a real subtree, so it
+  does not depend on `NamespaceRegistry` state — the problem that withdrew the opaque `div`
+  class tried in 0.2.1. Markup written without a namespace is placed in XHTML; anything
+  that is not a single well-formed `div` raises `OdmlibValidationError`. Any other child
+  element a `TranslatedText` cannot hold now raises an `OdmlibWarning` on load rather than
+  vanishing silently. Implemented by the new `T.XHTMLDiv` descriptor and `odmlib.xhtml`.
+
+### Added — `ODMElement.children()`
+
+- **`children(*names)` returns an element's child elements in the order they are written to
+  XML**, optionally filtered by name. It is the way to read an interleaved group in order,
+  and works on every element of every model.
+
+### Changed — type checks follow the XSD lexical spaces
+
+These descriptors are shared by every model package, so the stricter checks apply to ODM
+1.3.2, Define-XML, ARM, CT, Dataset-XML and Dataset-JSON as well as ODM 2.0. Each was
+compared with xmlschema's validation of the matching XSD type over a generated corpus of
+several thousand values (`tests/test_xsd_lexical_types.py`); they now agree exactly. A
+value that now fails can still be loaded in permissive mode.
+
+- **`T.OID`, `T.OIDRef` and `T.Name` reject the empty string** (`minLength 1` in the
+  `oid`, `oidref` and `name` types). Three attributes the XSD types as free text, where
+  `""` is valid, now use `T.String`: ODM 1.3.2 `MeasurementUnit/@Name`, ARM
+  `ResultDisplay/@Name` and ODM 2.0 `Coding/@CommentOID`.
+- **`T.ID` and `T.IDRef` require an NCName**, as `xs:ID`/`xs:IDREF` do: no leading digit,
+  no spaces or colons. `AuditRecord(ID="1")` is now rejected.
+- **`T.DateTimeString` follows `xs:dateTime`**: days that do not exist (`2021-02-30`) and
+  the year 0000 are rejected; `24:00:00`, years beyond 9999 and surrounding whitespace are
+  accepted; time-zone offsets are limited to ±14:00.
+- **`T.Float` checks `xs:decimal`** before converting: `"1e3"`, `"nan"`, `"inf"` and
+  `"1_000"` (all accepted by `float()`) are rejected, as are non-finite floats. It is used
+  for `Rank` and ODM 2.0's `GeoPosition` coordinates, all `xs:decimal`.
+- **`T.IncompleteDateTimeString`, `T.IncompleteDateString` and `T.IncompleteTimeString`
+  accept their whole XSD unions** (`incompleteDatetime`, `incompleteDate`,
+  `incompleteTime`) instead of only the dash-placeholder member. No bundled model uses them
+  any longer.
+- **`T.DurationDateTimeString` accepts surrounding whitespace on the `xs:duration` form**
+  (`" P3D "`), which collapses whitespace.
+- **ODM 2.0 only:** `OrderNumber` on `StudyEventRef`, `ItemGroupRef` and
+  `StudyEventGroupRef` must be a positive integer (as on `ItemRef`), and
+  `TranslatedText.lang` must be an `xs:language` code (new `T.Language`).
+
+### Changed — upgrade notes
+
+- **Reading an unset child can now return an empty element where it returned `None`.**
+  With `_content` optional, `Code`, `UserName` and the other text-only classes can be
+  auto-created when an unset child is read (`FormalExpression().Code`), like every other
+  optional child. The empty element is not written to XML, JSON or `to_dict()`, so test
+  what will be written — `"Code" in fe.to_dict()` — rather than `fe.Code is None`.
+- **`ODM_XSD_ALIGNMENT.md`'s approximations for `StudyEventGroupDef` and `TranslatedText`
+  are closed.** `FormalExpression`'s `xs:choice` is the one that remains.
+- `tests/test_odm_2_0_xsd_alignment.py` also checks that every XSD element reachable from
+  `Study` is reachable in the model from `ODM` (98 elements; 124 classes in all) and that no
+  `_content` is required where the XSD allows empty text. New tests:
+  `test_odm_2_0_load_fixes.py`, `test_interleaved_children.py`, `test_xsd_lexical_types.py`.
+
+### Fixed — namespace prefixes left undeclared after `NamespaceRegistry.reset()`
+
+- **A prefixed name no longer loses its `xmlns:` declaration when the registry lacks the
+  prefix.** Declarations come from the registry (or a loaded document's snapshot), and a
+  prefix used in the tree but missing there was skipped silently, so the output could not
+  be re-parsed (`ParseError: unbound prefix`). Model packages register `xs` and `xlink` only
+  when first imported and no loader registers them again, so after a `reset()` — which the
+  README's build recipes and odmlib's own test fixture both call — these all wrote broken
+  XML, in every model package:
+  - `ODM.schemaLocation`;
+  - `xlink:href` on Define-XML `leaf`, including a Define file loaded with
+    `XMLDefineLoader` and written back;
+  - `DefineBuilder` output.
+
+  `set_odm_namespace_attributes()`, behind `to_xml_string()`, `to_element()` and
+  `write_xml()`, now declares a missing prefix from the new
+  `ns_registry.FIXED_PREFIX_URIS` when odmlib binds it to one URI in every model package:
+  `xs`, `xlink`, `nciodm`, `data`, `arm`. Any other missing prefix — `def`, whose URI depends
+  on the Define-XML version, or a custom extension prefix — is reported by an
+  `OdmlibInteroperabilityWarning` naming it, rather than raised as an error; the output
+  stays unparseable until it is registered. Output whose prefixes are all registered is
+  byte-for-byte unchanged, and `reset()` itself behaves as before.
+  `tests/test_namespace_fallback.py` covers each case and checks the table against every
+  model's registrations. `test_define_builder.py::test_roundtrip_write_xml`, which checked
+  only that the file was non-empty, now re-parses it.
+
+### Changed — test suite and CI groundwork for 0.3.0
+
+No library behaviour changes.
+
+- **Python 3.14** is in the CI matrix and the package classifiers.
+- **Coverage floor raised from 70% to 90%** (actual: 94%).
+- **A new mypy CI job** checks for new type errors but does not gate merges. odmlib's known
+  mypy errors (128) are listed in `scripts/mypy_baseline.txt`. The job runs
+  `scripts/mypy_baseline.py` with mypy pinned to 2.4.1, and fails only when a change adds an
+  error that is not on that list; one that no longer occurs is reported, and `--update`
+  removes it. `[tool.mypy]` now excludes `odmlib/schemas/`, whose version-named directories
+  stopped mypy before it checked anything.
+- **A test module that fails to import now fails the run.** `--continue-on-collection-errors`
+  is gone from the pytest options. It had hidden `test_property_based.py`'s `NameError`
+  whenever hypothesis was missing; that module now skips via `pytest.importorskip`.
+- **Tests no longer write into `tests/data/`.** Nine modules that rewrote tracked fixtures
+  on every run now write to a temporary directory. A session fixture in `conftest.py` fails
+  the run if any file under `tests/data/` is created, changed or deleted. Twelve generated
+  outputs that no test read were removed from the repository.
+- **Vendored ODM v2.0 fixtures.** `tests/data/odm_v2/` holds 25 ODM v2.0 documents (XML +
+  JSON) from the odm-v2 skill: its templates, the specification's full examples and every
+  valid DataExchange-ODM example. Twelve of them contain ClinicalData. Also there: a
+  `MANIFEST.json` of hashes and provenance, a `PROVENANCE.md` with licences, and
+  `ref_targets.json`, a spec-derived oracle for `create_oid_checker("odm_2_0")`.
+  `scripts/sync_odm_v2_fixtures.py [--check]` maintains them.
+  `tests/test_vendored_fixtures.py` checks their hashes and XSD validity, compares the OID
+  checker with the oracle, and pins each file's known OID findings.
+- **`test_odm_2_0_xsd_alignment.py` is ready for the ClinicalData layer.** Adjacent repeated
+  refs (`Association`'s two `KeySet`s) merge into one list. Whether text content may be empty
+  is now decided by xmlschema's lexical space, which correctly rejects an empty
+  `DateTimeStamp`, `FlagValue` or `FlagType`. A new test requires `_content` wherever the
+  XSD forbids empty text. Neither change alters today's results.
+- Removed `odmlib/odmlib/schemas/`, a stray copy of 17 bundled XSDs that was never packaged.
+
+### Upgrading to 0.3.0
+
+0.3.0 removes what 0.2.0 and 0.2.1 deprecated (see the next two sections). Code that already
+catches `OdmlibError` or one of its subclasses, and builds OID checkers with
+`create_oid_checker()`, needs no change.
+
+| Before (0.2.x) | After (0.3.0) |
+|---|---|
+| `except ValueError` around odmlib calls | `except OdmlibValidationError`, a narrower subclass, or `OdmlibError` |
+| `except TypeError` around odmlib calls | `except OdmlibTypeError` |
+| `except ValueError` for a loader-state or namespace error | `except OdmlibLoaderStateError` / `except OdmlibNamespaceError` |
+| `from odmlib.odm_1_3_2.rules.oid_ref import OIDRef` and `OIDRef()` (also `define_2_0`, `define_2_1`) | `from odmlib import create_oid_checker` and `create_oid_checker("odm_1_3_2")` |
+| `ODMBuilder.attach()` / `attach_to_current()` raise `TypeError` | they raise `OdmlibTypeError` |
+| `ODMSchemaValidator()` without a schema raises `ValueError` | it raises `OdmlibTypeError` |
+| Dataset-JSON raises `ValueError` or `json.JSONDecodeError` | `OdmlibValidationError` from `add_row()`; `OdmlibParsingError` when reading |
+| `NamespaceRegistry().set_odm_namespace_attributes_string(s)` | remove the call: `to_xml_string()` declares its own namespaces |
+| `odmlib.odm_2_0.valueset.ValueSet.value_set(attr)` | `odmlib.valueset.ValueSet.value_set(attr, version="odm_2_0")` |
+| An integer attribute accepted `"1_0"`, non-ASCII digits or `True` | `OdmlibTypeError`; fix the value, or load with `permissive()` |
+| `xml:lang` was unchecked outside ODM 2.0 | an invalid language code raises `OdmlibValidationError` in every model |
+| An unmodelled attribute in a foreign namespace failed the load | it is ignored with an `OdmlibWarning` |
+| `to_dict()` / `to_json()` wrote `"ItemRef": []` after an unset list was read | empty lists are omitted |
+| An ODM 2.0 document's ClinicalData, ReferenceData and Association were dropped on load | they are loaded, and checked strictly; load with `permissive()` to relax the checks |
+| `clinical_data_to_dataframe()` returned an empty DataFrame for ODM 2.0 | it returns the data |
+
+### Removed — APIs deprecated in 0.2.x (breaking)
+
+- **The `ValueError`/`TypeError` bases of odmlib's exceptions.** `OdmlibValidationError` and
+  its subclasses (`OdmlibRequiredAttributeError`, `OdmlibOIDError`, `OdmlibConformanceError`,
+  `OdmlibElementOrderError`, `OdmlibErrorLimitError`, `OdmlibSchemaValidationError`),
+  `OdmlibLoaderStateError` and `OdmlibNamespaceError` no longer inherit from `ValueError`, and
+  `OdmlibTypeError` no longer inherits from `TypeError`. Every odmlib exception now derives
+  from `OdmlibError` alone, so `except ValueError` and `except TypeError` no longer catch them.
+- **The manual `OIDRef` classes** (`odmlib.odm_1_3_2.rules.oid_ref`, `odmlib.define_2_0.rules.oid_ref`,
+  `odmlib.define_2_1.rules.oid_ref`), deprecated in 0.2.0. `create_oid_checker()` has the same
+  interface and also supports collect mode. Their `ref_def` tables are frozen in
+  `tests/test_oid_generator.py`, which checks that the dynamic checker honours every entry
+  except two where the manual ODM 1.3.2 table was wrong:
+  - `ArchiveLayoutOID → ArchiveLayout` could never match: the attribute belongs to
+    `FormData/ArchiveLayoutRef`, which odmlib does not model.
+  - `SignatureOID → Signature` pointed at an element that has no OID. The dynamic checker maps
+    it to `SignatureDef`, as the ODM 1.3.2 schema does.
+
+  The `rules` packages and their `metadata_schema` modules remain.
+- **`NamespaceRegistry.set_odm_namespace_attributes_string()`**, deprecated in 0.2.1. It was a
+  no-op on anything `to_xml_string()` produces.
+- **`odmlib.odm_2_0.valueset`**, a deprecated pass-through to `odmlib.valueset` that nothing
+  imported.
+
+### Changed — the last builtin exceptions became odmlib exceptions (breaking)
+
+- `ODMBuilder.attach()` and `attach_to_current()` raise `OdmlibTypeError` (was `TypeError`).
+- `ODMSchemaValidator()` with neither `xsd_file` nor both `standard` and `version` raises
+  `OdmlibTypeError` (was `ValueError`). Its advice is now on `.hint`, as on other odmlib errors.
+- Dataset-JSON: `DatasetJSON.add_row()` with the wrong number of values raises
+  `OdmlibValidationError` (was `ValueError`). `read_ndjson()` on an empty file raises
+  `OdmlibParsingError` (was `ValueError`). So do `from_json()`, `read_json()` and
+  `read_ndjson()` on malformed JSON (was `json.JSONDecodeError`), with the decode error chained
+  as `__cause__`; for NDJSON the message names the line.
+- `dataframe_to_items()` still skips, with a warning, any row whose element cannot be
+  constructed. It now catches `OdmlibError` (and `AttributeError`) to do so.
+- `xhtml.py` keeps its internal `ValueError`. Its callers catch it and raise
+  `OdmlibValidationError` or `OdmlibSerializationError`, so it never reaches user code.
+- New `tests/test_exception_contract.py` scans the package and fails on any
+  `raise ValueError`/`raise TypeError` outside `xhtml.py`. `tests/test_exceptions.py` now pins
+  the new contract: no odmlib exception is a `ValueError` or `TypeError`.
+
+### Added — core machinery (0.3.0 plan, P2)
+
+- **`T.SELF`** lets a class declare a child of its own type
+  (`ItemGroupData = T.ODMListObject(element_class=T.SELF)`). `ODMMeta` resolves it once the
+  class exists. ODM 2.0 `ItemGroupData` needs it (P4).
+- **`find`, `find_all` and `find_by` accept a compiled pattern or a predicate.** A
+  `re.Pattern` must match the whole value (`str()` of it), and an unset attribute never
+  matches. A callable is called with the stored value (`None` when unset). Plain values are
+  still compared with `==`, so regex metacharacters in a string mean nothing. The docs now
+  say these methods search direct children, not the subtree.
+- **A PyInstaller hook (issue #37).** `odmlib.__pyinstaller`, registered through the
+  `pyinstaller40` entry point, collects `valuesets.json`, the bundled XSDs, and every
+  odmlib module (the loaders import models by name). A plain `pyinstaller app.py` now
+  works. A new CI job freezes `tests/pyinstaller/smoke.py` and runs it.
+- **`register_namespaces()` and `AUXILIARY_NAMESPACES` on every XML model package.**
+  They (re-)register the model's prefixes other than its default.
+
+### Changed — stricter, schema-aligned checks (0.3.0 plan, P2)
+
+Every value these reject was already invalid against the XSD, and `permissive()` still
+loads it.
+
+- **`T.Integer` (and `PositiveInteger`, `NonNegativeInteger`) checks the `xs:integer`
+  lexical form**: an optional sign and ASCII digits, surrounding whitespace ignored. `int()`
+  also accepted `"1_0"` and non-ASCII digits, and `bool` slipped through as an `int`
+  subclass. xmlschema 4.3 accepts those same strings as `xs:integer` because it uses
+  `int()`. odmlib follows XSD Part 2 §3.3.13, and `test_xsd_lexical_types.py` records the
+  disagreement.
+- **`xml:lang` is an `xs:language` code in every model.** ODM 1.3.2, Define-XML 2.0/2.1,
+  ARM and CT-XML used a plain string. ODM 1.3.2 `Presentation` now writes
+  `xml:lang` rather than an unprefixed `lang`, which its schema rejects.
+- **Floats are written as `xs:decimal`**, with no exponent: `Rank=1e-07` is written as
+  `0.0000001`, not `1e-07`. JSON keeps numbers.
+- **`DefineBuilder` no longer truncates** a fractional value in an integer column. It used
+  to turn `3.7` into `3` silently; it now raises `OdmlibValidationError`. An integral float
+  (`8.0`) still converts. Strings must be `xs:integer`, and `bool` is rejected.
+- **A descriptor class assigned where an instance belongs** (`Context = T.String`) raises
+  `OdmlibTypeError` when the model class is created, with the hint "did you mean
+  T.String()?". ARM `ProgrammingCode.Context` was the one such field: it sat outside
+  `_attrs` and was never validated.
+- **A namespaced attribute sets a field only in the field's own namespace.** The XML
+  loaders used to reduce `{uri}name` to `name`, so a foreign `v:Context` overwrote an
+  element's own `Context`, and an `xsi:type` could overwrite an unqualified `type`. Such an
+  attribute is now ignored, with an `OdmlibWarning` (unmodelled `xsi:*` attributes are still
+  ignored silently). A field's namespace is resolved from its own model, so a Define-XML 2.1
+  document's `def:` attributes still load after a 2.0 file has rebound `def`.
+- **`to_dict()` and `to_json()` omit empty lists**, as they already omitted unset single
+  children. The Cerberus conformance suites pass unchanged.
+- **ODM 2.0 examples use `Type="application/xhtml+xml"`** for marked-up `TranslatedText`:
+  the spec allows only that and `text/plain`, not `text/html`. The model still accepts any
+  value the XSD does.
+
+### Fixed — namespace and loader defects (0.3.0 plan, P2)
+
+- **JSON loaders register their model's namespaces.** After `NamespaceRegistry.reset()`, ODM
+  2.0 loaded from JSON was written with `xmlns=".../odm/v1.3"`, and Define-XML 2.1 from JSON
+  wrote `def:` undeclared. The JSON loaders now register the model's default and auxiliary
+  prefixes when a document is opened, as the XML loaders register theirs.
+- **XML loaders register their model's auxiliary prefixes.** CT-XML loaded with
+  `XMLODMLoader` after a reset failed on `nciodm:` children, and so did Define-XML loaded
+  through the ODM loader on `def:`.
+- **Opening a second document no longer changes how the first is read.** Child lookups read
+  the process-wide registry when an element was *loaded*, not when the document was
+  *opened*. Opening a Define-XML 2.0 file therefore emptied an open 2.1 document's `leaf`,
+  `ValueListDef` and `WhereClauseDef` lists, and opening an ODM 2.0 file made
+  `MetaDataVersion()` on an open ODM 1.3.2 one fail with `IndexError`. The loaders and the
+  parser now resolve against the namespaces captured when the document was opened.
+- **An unknown child prefix raises `OdmlibParsingError`**, naming the prefix, instead of
+  ElementTree's bare `SyntaxError`.
+- **`Borg.reset()` resets the registry.** `reset()` rebound the dictionaries on whichever
+  class it was called through, so `NamespaceRegistry.reset()` gave the subclass a private
+  copy that `Borg.reset()` could no longer clear.
+- **The Define-XML and ARM loaders keep whitespace-only text** (`<CheckValue> </CheckValue>`),
+  as `XMLODMLoader` already did.
+- **Resources are located without guesswork.** `schema_manager` dropped an
+  `importlib.resources` lookup that could never succeed: it asked for the package
+  `odmlib.schemas.odm.1.3.2`. Had it worked, it would have returned a path from an
+  `as_file()` context that had already closed. `valueset.py` reads `valuesets.json` through
+  `importlib.resources`.
+- `Coding.CommentOID` (ODM 2.0) documents its two typings: free text in the XSD, a
+  `CommentDef` reference in the spec. odmlib loads any value, and the OID checker applies
+  the spec. A test pins both.
+- mypy's known-error baseline shrank from 128 to 113. `ODMElement` now declares the
+  attributes `ODMMeta` builds, so type checkers see them.
+
+### Added — true JSON round-trip tests (0.3.0 plan, P3)
+
+- **`tests/test_json_roundtrip.py`** runs 25 documents through five legs, comparing for
+  exact equality: Define-XML 2.0/2.1, ARM, CT-XML, ODM 1.3.2, ODM 2.0, and the 13 vendored
+  ODM v2.0 metadata documents. The vendored ClinicalData documents join in P4.
+
+  | Leg | Path | Comparison |
+  |---|---|---|
+  | A | XML -> object -> XML | canonically equal, no reordering |
+  | B | XML -> object -> JSON file -> JSON loader -> object -> XML | canonically equal |
+  | C | JSON -> object -> JSON | equal dicts |
+  | D | the XML-loaded tree vs the JSON-loaded one | equal `to_dict()` |
+  | E | `to_dict()` vs the vendored ODM v2.0 JSON | equal |
+
+  Every leg starts from a reset namespace registry.
+- **`tests/_roundtrip.py`** holds the fixtures, the legs and the normalizer. The normalizer
+  is the complete list of differences the tests forgive:
+  - N1, comments and processing instructions;
+  - N2, indentation (also inside an element whose class models no text);
+  - N3, prefixes compared by namespace URI;
+  - N4, in leg B only, interleaved group members sorted into model order (the spec's
+    JSON cannot carry that order);
+  - N5, integer and decimal attributes compared by value.
+
+  Any other difference fails the test.
+- **`tests/data/ct-1-1-1-sample.xml`**, a small hand-written CT-XML 1.1.1 document. It
+  validates against the CT 1.1.1 XSD, and its terms are illustrative, not CDISC
+  terminology.
+
+### Fixed — found by the round-trip tests (0.3.0 plan, P3)
+
+- **CT-XML 1.1.1 terminology elements are written in the `nciodm` namespace.**
+  `CDISCSynonym`, `CDISCDefinition`, `CDISCSubmissionValue` and `PreferredTerm` were loaded
+  correctly but written in the ODM namespace, so every CT document odmlib wrote was
+  schema-invalid. A new test checks that, in every model, a child element is written in
+  the namespace it is read from.
+
+### Known limitation — Define-XML `def:ValueListRef` before `def:Origin`
+
+- The ODM 1.3.2 schema repeats Define-XML's ItemDef extension group without bound, so
+  `def:ValueListRef` may come before `def:Origin`. odmlib writes children in model order,
+  `Origin` first, as the Define-XML 2.1 examples do. The output is valid, but a document in
+  the other order is not written back byte-for-byte: `define-360i.xml` has 11 such ItemDefs.
+  The round-trip tests list it in `KNOWN_REORDERINGS`, which fails if the document stops
+  needing the entry. Preserving the order would mean extending the interleave mechanism to
+  single-valued members.
+
+### Added — ODM v2.0 ClinicalData, ReferenceData and Association (0.3.0 plan, P4)
+
+- **The ODM 2.0 model now covers the whole XSD: 149 elements, 149 classes.** It has 24 new
+  classes, designed from `ODM-clinicaldata.xsd`, `ODM-referencedata.xsd` and
+  `ODM-foundation.xsd`:
+  - the data: `ClinicalData`, `SubjectData`, `StudyEventData`, `ItemGroupData`, `ItemData`
+    and `Value`;
+  - the audit trail and signatures: `AuditRecord`, `UserRef`, `DateTimeStamp`,
+    `ReasonForChange`, `SourceID`, `Signature` and `SignatureRef`;
+  - annotations: `Annotation`, `Comment`, `Flag`, `FlagValue` and `FlagType`;
+  - `Query`, `InvestigatorRef`, `SiteRef`, `ReferenceData`, `KeySet` and `Association`.
+
+  `ODM` gains `ReferenceData`, `ClinicalData` and `Association`, and `Location` gains
+  `Query`. Before 0.3.0 all of these were dropped on load, without a warning.
+- **ODM 2.0 shapes, not ODM 1.3.2 ones.** There is no `FormData`: a `StudyEventData` holds
+  `ItemGroupData` directly. Values are `Value` child elements, ordered by `SeqNum`, not an
+  `ItemData/@Value` attribute. `AuditRecord`, `Signature` and `Annotation` follow the data
+  children, then `Query`, with no `AuditRecords`/`Signatures`/`Annotations` containers.
+  `AuditRecord/@UsedMethod` replaces `UsedImputationMethod`, a `Comment` holds
+  `TranslatedText`, and `KeySet` has `MetaDataVersionOID` instead of the form attributes.
+- **Nested, interleaved item groups.** `ItemGroupData` contains `ItemGroupData`
+  (`T.SELF`), and its nested groups and `ItemData` share one order, as the XSD's repeating
+  `ItemGroupDataGroup` allows. A loaded document is written back in its own order. Read
+  the combined sequence with `igd.children("ItemGroupData", "ItemData")`. ODM 2.0 JSON
+  keeps one array per type, so a JSON round trip does not carry the interleaving.
+- **Containers.** `ClinicalData`, `SubjectData`, `StudyEventData` and `ItemGroupData`
+  iterate one level down (to `SubjectData`, `StudyEventData`, `ItemGroupData` and
+  `ItemData`) and support `len()` and indexing. They are always truthy, so a
+  `ClinicalData` that holds only top-level `ItemGroupData` is not mistaken for an empty one.
+- **12 new value sets** (`odmlib/data/valuesets.json`), from `ODM-enumerations.xsd`:
+  `TransactionType` on `SubjectData`, `StudyEventData`, `ItemGroupData`, `ItemData` and
+  `Annotation`; `ItemData.IsNull`; `AuditRecord.EditPoint` and `UsedMethod`;
+  `Comment.SponsorOrSite`; and `Query.Source`, `Type` and `State`. The text of
+  `DateTimeStamp` (`xs:dateTime`), `FlagValue` and `FlagType` is required, as the XSD
+  forbids it empty.
+- **Loader accessors.** `ODMLoader.ClinicalData(idx=0)` and `ODMLoader.ReferenceData(idx=0)`
+  load one element and bind the document's namespaces to it. They call the new
+  `load_clinicaldata()` / `load_referencedata()` on `XMLODMLoader` and `JSONODMLoader`, so
+  they also work for ODM 1.3.2 and Dataset-XML 1.0.1. They are not on the `DocumentLoader`
+  interface, so third-party loaders are unaffected. A loader without them (Define-XML, ARM)
+  raises `OdmlibTypeError`, and an index the document does not have raises `IndexError`.
+- **OID checking.** The ClinicalData references (`UserOID`, `LocationOID`, `SignatureOID`,
+  `ItemOID`, `ItemGroupOID`, `StudyEventOID`, `StudyOID`, `MetaDataVersionOID` and
+  `CodeListOID`) resolve by the naming convention. `Query` joins `ODM_20_SKIP_ELEMS`: a
+  Query's OID must still be unique, but it is never reported as unreferenced. The new
+  `oid_generator_config.ODM_20_DATA_ONLY_SKIP_ATTRS` is for a file that carries clinical
+  data without its metadata:
+  `create_oid_checker("odm_2_0", extra_skip_attrs=ODM_20_DATA_ONLY_SKIP_ATTRS)`.
+  References into AdminData are still checked.
+- **`clinical_data_to_dataframe()` supports ODM 2.0.** It returned an empty DataFrame for
+  ODM 2.0, with no error, because it looked for `FormData`. It now walks `ItemGroupData` at
+  the ClinicalData level (`SubjectKey` is `None`) and under `SubjectData` →
+  `StudyEventData`, into nested groups. Each matching group is one row. Several `Value`s
+  give a list ordered by `SeqNum`; `IsNull="Yes"` gives `None`. The walk no longer
+  creates empty child lists in the tree it reads (ODM 1.3.2 too).
+
+### Changed — tests and stubs for the data layer (0.3.0 plan, P4)
+
+- **The XSD alignment guard's allowlists are empty.** `tests/test_odm_2_0_xsd_alignment.py`
+  no longer lists missing classes, model/XSD divergences, missing stub classes or stub
+  field mismatches. The new `test_every_xsd_element_is_reachable_from_odm` pins 149 = 149.
+- **`odmlib/odm_2_0/model.pyi`** has the 24 new classes. It also gained six classes it was
+  missing (`Definition`, `Prompt`, `CRFCompletionInstructions`, `ImplementationNotes`,
+  `CDISCNotes` and `WhereClauseRef`), and fields missing from `CodeListItem`,
+  `ItemGroupDef`, `ItemRef`, `MethodDef`, `Study` and `StudyEventDef`. The container
+  methods no longer trip mypy, so the baseline shrank from 113 to 111 errors.
+- **The round-trip tests cover the 12 vendored ODM 2.0 ClinicalData documents**, through
+  all five legs. Their JSON came from odm-v2's converter, so leg E is an independent check
+  of the data layer. All 12 pass with no new normalization.
+- **The OID oracle (`ref_targets.json`) agrees with `create_oid_checker("odm_2_0")`
+  exactly.** The vendored fixtures' pinned OID findings now include their ClinicalData.
+  Three are new, all upstream content errors: in Columbia, an `ItemGroupData` names an
+  ItemDef; in Matrix_CRF, `IT.FAMILY_RELATIONSHIP` has no ItemDef; in CDASH_MH, `SE.001`
+  has no StudyEventDef.
+- **`tests/test_odm_2_0_clinical_data.py`** builds a document that uses every new class.
+  Each class validates against the XSD on its own and round-trips through XML and JSON.
+  The module also covers the interleaving, hand-built ReferenceData and Association
+  (no fixture has either), the containers and the loader accessors.
+
+### Added — opt-in business-rule checker (0.3.0 plan, P5)
+
+- **`odmlib.business_rules`** checks spec rules the XSD cannot express. A
+  `BusinessRuleChecker` runs a set of `Rule`s over a tree:
+  - `checker.check(root)` collects every finding into `checker.findings` (also `.errors`,
+    `.warnings`) and returns `True` when none is an error;
+  - `root.verify_business_rules(checker)` raises the first error;
+  - `root.validate(..., rule_checker=checker)` runs the rules as a fourth layer.
+
+  `create_rule_checker("odm_2_0", select=None, ignore=None, metadata=None,
+  warnings_as_errors=False)` builds one. Both are exported from `odmlib`. Loading never
+  runs the rules, and `validate()` without `rule_checker` behaves as before.
+- **The ODM v2.0 rule set** (`odmlib/odm_2_0/rules/business_rules.py`) has 9 rules:
+  - ODM20-M01: `ItemGroupRepeatKey` iff the ItemGroupDef repeats;
+  - ODM20-M02: no `Value` when `IsNull="Yes"`;
+  - ODM20-D001: one of `StudyEventGroupOID`/`StudyEventOID`;
+  - ODM20-D105 (warning): `MethodOID` together with the required `TimepointTarget`;
+  - ODM20-D107: `TranslatedText/@Type` and `div` agree;
+  - ODM20-X01: one of `Code`/`ExternalCodeLib`;
+  - ODM20-X02: exactly two `KeySet`s;
+  - ODM20-SC01/SC02: a consistent, acyclic `SubClass/@ParentClass` hierarchy.
+
+  M01 needs metadata. For a ClinicalData-only file, pass `metadata=` (an `ODM`, `Study` or
+  `MetaDataVersion`). Without metadata the rule is skipped and listed in
+  `checker.skipped`, not reported.
+- **New exceptions:** `OdmlibBusinessRuleError(OdmlibValidationError)` and
+  `OdmlibBusinessRuleWarning(OdmlibWarning)`. Each carries `rule_id`, `citation`,
+  `severity` and `element_path`.
+- **`ODM20_SPEC_ISSUES.md`** records how odmlib handles every spec/XSD conflict and
+  omission in the odm-v2 findings (42 + 9), and M01–M05. It also covers odmlib's
+  deliberate choices and the errors in the vendored example content. One new finding:
+  the spec's example `TimepointTarget="-----T09"` is rejected by the XSD, and so by
+  odmlib.
+- **Tests:** `tests/test_odm_2_0_business_rules.py`. Two DataExchange-ODM examples
+  (Columbia, Matrix_CRF) omit repeat keys on `Repeating="Static"` groups: 27 M01
+  findings, pinned in `KNOWN_RULE_FINDINGS`. Every other vendored document and the P4
+  hand-built document have no findings.
+
+### Added — the SubClass hierarchy, lossless and checkable (0.3.0 plan, P6.1)
+
+- **The model stays flat, as the XSD is.** `SubClass` is an empty element in both the
+  Define-XML 2.1 and ODM 2.0 XSDs. A multi-level hierarchy (BASIC DATA STRUCTURE →
+  TIME-TO-EVENT → MEDICAL DEVICE TIME-TO-EVENT) is flat SubClasses linked by
+  `ParentClass`.
+- **Helpers on both models:**
+  - `Class.subclass_tree()` returns the hierarchy as nested dicts of names;
+  - `SubClass.parent_chain(klass)` returns `[subclass, parent, ..., Class]`.
+
+  Both raise `OdmlibValidationError` for a duplicate SubClass name, a `ParentClass` that
+  names neither the Class nor a SubClass, or a cycle. They live in the new
+  `odmlib.subclass_hierarchy`.
+- **Define-XML 2.1 business rules**, on the P5 engine
+  (`create_rule_checker("define_2_1")`):
+  - DEF21-SC01: `ParentClass` names the Class or another of its SubClasses;
+  - DEF21-SC02: the links contain no cycle.
+
+  ODM20-SC01/02 now share their cycle check with the helpers.
+- **Define-XML 2.1 value sets** for `Class.Name`, `SubClass.Name` and
+  `SubClass.ParentClass`, from the XSD's `ItemGroupClass`, `ItemGroupSubClass` and
+  `ItemGroupClassSubClass`. They are open: the CT terms are documented, and a newer term
+  is not rejected on load. These three were plain strings. The inert `define_2_1`
+  `ItemGroupDef.Class` key, which described the Define-XML 2.0 attribute, is gone.
+- **`DefineFlattener` writes a `subclasses` extension dataset** (ItemGroupOID,
+  OrderNumber, Name, ParentClass), so `flatten_all()` returns **14** datasets (was 13).
+  `DefineBuilder` rebuilds every SubClass from it, with `ParentClass` and in order. Before,
+  only the first SubClass's Name survived, as the `SubClassName` column, which is kept.
+  Without the dataset, `DefineBuilder` behaves as before. A `subclasses` row for an
+  ItemGroupDef with no `ClassName` raises `OdmlibValidationError`.
+- **Tests:** `tests/test_subclass_hierarchy.py` covers 2- and 3-level hierarchies through
+  XML, JSON and flatten/build round trips, all XSD-valid, plus each rule, the helpers and
+  the value sets. The `test_itemGroupDef_define21.py` fixture no longer uses
+  "SUBFINDINGS", which is not a CT term.
+
+### Added — CDASHIG in ODM 2.0 `Standard/@Name` (0.3.0 plan, P6.2)
+
+- `Standard(Name="CDASHIG")` builds, loads and round-trips. It was added to odmlib's value
+  set only (decision D2). The bundled XSD stays the official one and its `StandardName`
+  enumeration is closed, so `ODMSchemaValidator` still rejects the document. This is
+  odmlib's one deliberate departure from the ODM 2.0 XSD. It is allowlisted in the
+  alignment guard, and recorded in the `Standard` docstring and `ODM20_SPEC_ISSUES.md`.
+  `tests/test_odm_2_0_cdashig.py` pins both sides.
+
+### Added — ODMBuilder for ODM 2.0 metadata, and builder fixes (0.3.0 plan, P6.3)
+
+- **New methods, for `odm_2_0` only** (decision D8). Under ODM 1.3.2 or Define-XML they
+  raise `RuntimeError`.
+  - `add_standard`, `add_comment_def`, `add_leaf`, `add_where_clause_def`,
+    `add_value_list_def`, `add_nested_item_group_ref`;
+  - `with_document_ref` (with optional PDF page references), `with_value_list_ref`,
+    `with_where_clause_ref`, `with_coding`, `with_origin` (on an ItemRef or ItemGroupDef:
+    ODM 2.0 has no `ItemDef/Origin`), `with_prompt`, `with_definition` and
+    `with_completion_instructions`.
+
+  `add_item_ref` now appends to the most recent ItemGroupDef **or ValueListDef**.
+  `current` gains `value_list_def` and `item_ref`.
+- **Fixes:**
+  - Under `odm_2_0`, `add_code_list` raised `AttributeError` for an item with no
+    `Decode`, because ODM 2.0 has no EnumeratedItem. Such an item is now a CodeListItem
+    with no Decode. Items also accept `"Coding"`.
+  - `attach_to_current` now tries the most recently added element first. It used a fixed
+    order, so after `add_study_event_def()` then `add_item_group_def()` an element both
+    accept went to the StudyEventDef.
+  - The ODM 1.3.2-only methods' error under `odm_2_0` named FormDef whatever the method
+    was. It now names the right replacement, e.g. `ItemRef/@UnitsItemOID` for
+    `add_measurement_unit`.
+  - **`build()` puts every element's children in model order.** Calling, say,
+    `add_item_def()` before `add_item_group_def()` gave a document whose `validate()`
+    reported `OdmlibElementOrderError` (ODM 1.3.2 and 2.0).
+- **Not changed:** the builder still does not check OIDs. Duplicate and dangling
+  references are reported by `validate(oid_checker=...)`; tests pin this.
+- **Docs and skill:**
+  - a new guide, `docs/source/guides/builder.rst`, covers both models;
+  - `creating_documents.rst` showed builder methods that do not exist;
+  - a ninth skill example, `examples/build_odm_v2.py`, builds an ODM 2.0 CRF and
+    validates it (order, OIDs, business rules, XSD).
+- **Tests:** `tests/test_builder.py` adds an XSD-valid ODM 2.0 document that uses every
+  new method and passes the OID and rule checks, plus the model guards, prerequisite
+  errors, the fixes, calls in any order, scope resets and OID collisions.
+
+### Changed — documentation and the Claude Code skill for 0.3.0 (0.3.0 plan, P7.1, P7.2)
+
+- **The skill documents odmlib 0.3.0 and later.** Its version notes for 0.2.x are gone,
+  and the capability check tests for `verify_business_rules`.
+  - **New coverage:** ODM 2.0 ClinicalData, ReferenceData and Association, and the
+    `loader.ClinicalData()`/`ReferenceData()` accessors; the business-rule checker
+    (`references/validation.md` and `api-reference.md`); `find*` patterns and
+    predicates; the SubClass hierarchy helpers; the 14 `DefineFlattener` datasets; the
+    ODMBuilder's ODM 2.0 methods.
+  - **Corrected:**
+    - ODM 2.0 is no longer called a draft standard; odmlib's model is what is marked Draft;
+    - the ODM 2.0 form description: a form is an `ItemGroupDef Type="Form"` referenced from
+      `StudyEventDef`;
+    - removed the `OIDRef` notes and the 0.2.x `ValueError`/`TypeError` exception bases;
+    - `DefineBuilder` rebuilds Define-XML from datasets rather than "assembling" it.
+  - **Spec conflicts:** the skill points to the odm-v2 skill's `reference/discrepancies.md`
+    for values the spec allows but odmlib rejects.
+  - `tests/test_skill_contract.py` pins the new signatures: `verify_business_rules`,
+    `create_rule_checker`, `BusinessRuleChecker`, the ClinicalData accessors, the SubClass
+    helpers and the ODM 2.0 builder methods. It also checks the four new top-level
+    exports.
+- **Guides:**
+  - "Reading ODM 2.0 Clinical Data" (`reading_documents`) and "Creating ODM 2.0 Clinical
+    Data" (`creating_documents`);
+  - "Business Rules (opt-in)" (`validation`);
+  - JSON round trips and the advice to set `OrderNumber` on interleaved refs
+    (`creating_documents`, `reading_documents`);
+  - a PyInstaller note (`getting_started`);
+  - ODM 2.0 wording, forms and clinical data in `model_reference`. The builder guide came
+    with P6.3.
+- **README:** a business-rules section; the ODM 2.0 builder methods; Known Limitations
+  says `FormalExpression` and `Association` are covered by rules ODM20-X01/X02, and to
+  set `OrderNumber` for JSON. ODM 2.0 stays **Draft** in the supported-standards table,
+  which now says that the status is odmlib's model, not the standard.
+- **CLAUDE.md:** ODM 2.0 wording, OID checker notes, Known Limitations (the
+  `RangeCheck` choice, JSON interleaving, builder scope, spec vs XSD), and the gate-2
+  test.
+- **`ODM_XSD_ALIGNMENT.md`:** closure notes. The data layer is modelled; the `xs:choice`
+  waiver is now checked by ODM20-X01; `xhtml:div` and the namespace core defects are
+  resolved; the carry-over classes were removed; string-sniffed OID detection is
+  deferred to v0.4.0.
+
+### Added — acceptance gate 2: one document with every ODM 2.0 element
+
+- `tests/test_odm_2_0_all_elements.py` builds one ODM 2.0 document in which each of the
+  149 model classes occurs. It checks that the document validates against the bundled
+  XSD, round-trips through XML (byte for byte) and JSON, and passes `validate()` with the
+  OID checker and the business rules, with no findings or skips. Building it found no
+  model defects.
+
 ## [0.2.1] - 2026-08-27
 
 ### Added — Claude Code skill

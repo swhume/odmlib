@@ -8,9 +8,12 @@ object tree that can be written to XML.
 Classes:
     :class:`DefineBuilder` -- reconstructs Define-XML v2.1 from Dataset-JSON tables
 
-Target datasets consumed (11 total):
+Target datasets consumed (11 required):
     study, standards, datasets, variables, value_level, where_clauses,
     methods, comments, documents, codelists, codelist_terms
+
+Optional lossless-roundtrip extensions, applied when present:
+    aliases, origins, subclasses
 """
 from __future__ import annotations
 
@@ -21,7 +24,8 @@ from typing import Any, Optional
 import odmlib.define_2_1.model as DEF
 from odmlib import mode as _mode
 from odmlib.dataset_json_1_1.model import DatasetJSON
-from odmlib.exceptions import OdmlibTypeError
+from odmlib.exceptions import OdmlibTypeError, OdmlibValidationError
+from odmlib.typed import _XS_INTEGER_PAT, _xsd_collapse
 
 
 # ------------------------------------------------------------------ #
@@ -44,24 +48,45 @@ def _split_ids(value: Optional[str]) -> list[str]:
 def _int_or_none(value: Any, field_name: Optional[str] = None) -> Optional[int]:
     """Convert to int, handling None and float-from-JSON.
 
+    JSON often delivers an integer as a float (``8.0``), which is converted. A
+    float with a fractional part (``3.7``) raises :exc:`OdmlibValidationError`
+    rather than being truncated, and a string must be an ``xs:integer`` (as
+    :class:`~odmlib.typed.Integer` requires). Anything else that is not an int,
+    including ``bool``, raises :exc:`OdmlibTypeError`.
+
     Under ``ValidationMode.SKIP_TYPE`` (permissive), returns the raw value
     unchanged when conversion fails so the descriptor can store it as-is.
-    Otherwise raises :exc:`OdmlibTypeError` for parity with descriptor errors.
+
+    .. versionchanged:: 0.3.0
+       A non-integral float was silently truncated (``3.7`` became ``3``).
     """
     if value is None:
         return None
-    try:
+    if isinstance(value, float) and value.is_integer():
         return int(value)
-    except (ValueError, TypeError):
-        if _mode.is_permissive(_mode.ValidationMode.SKIP_TYPE):
-            return value
-        raise OdmlibTypeError(
-            f"Expected integer for {field_name or 'attribute'} with value {value!r}",
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and _XS_INTEGER_PAT.fullmatch(_xsd_collapse(value)):
+        try:
+            return int(_xsd_collapse(value))
+        except ValueError:       # more digits than int() will convert
+            pass
+    if _mode.is_permissive(_mode.ValidationMode.SKIP_TYPE):
+        return value
+    if isinstance(value, float):
+        raise OdmlibValidationError(
+            f"Expected integer for {field_name or 'attribute'}, found {value!r}",
             attribute=field_name,
-            expected_type="int",
             actual_value=value,
-            hint="Provide an integer or a string/float convertible to an integer",
+            hint="The value has a fractional part; odmlib will not truncate it",
         )
+    raise OdmlibTypeError(
+        f"Expected integer for {field_name or 'attribute'} with value {value!r}",
+        attribute=field_name,
+        expected_type="int",
+        actual_value=value,
+        hint="Provide an integer, an integral float such as 8.0, or an xs:integer string",
+    )
 
 
 def _float_or_none(value: Any, field_name: Optional[str] = None) -> Optional[float]:
@@ -117,7 +142,8 @@ class DefineBuilder:
         datasets: Mapping of table name to DatasetJSON, with keys:
             study, standards, datasets, variables, value_level,
             where_clauses, methods, comments, documents, codelists,
-            codelist_terms.
+            codelist_terms; optionally also aliases, origins and
+            subclasses.
 
     Example::
 
@@ -137,7 +163,7 @@ class DefineBuilder:
     ]
 
     # Optional lossless-roundtrip extension datasets
-    EXTRA_TABLE_NAMES = ["aliases", "origins"]
+    EXTRA_TABLE_NAMES = ["aliases", "origins", "subclasses"]
 
     def __init__(self, datasets: dict[str, DatasetJSON]):
         self.datasets = datasets
@@ -196,6 +222,7 @@ class DefineBuilder:
 
         self._apply_origins(mdv)
         self._apply_aliases(mdv)
+        self._apply_subclasses(mdv)
 
         odm = self._build_odm(mdv)
         for hook in self._post_build_hooks:
@@ -209,7 +236,9 @@ class DefineBuilder:
         """Load 11 Dataset-JSON files from a directory.
 
         Expects files named ``{table_name}.json`` for each table in
-        :attr:`TABLE_NAMES`.
+        :attr:`TABLE_NAMES`. The extension datasets in
+        :attr:`EXTRA_TABLE_NAMES` (``aliases``, ``origins``, ``subclasses``)
+        are read when their files exist and skipped otherwise.
 
         Args:
             input_dir: Directory containing the JSON files.
@@ -235,8 +264,8 @@ class DefineBuilder:
         """Convert DatasetJSON rows to a list of dicts keyed by column name.
 
         Returns an empty list for an absent dataset so the optional
-        lossless-extension tables (``aliases``, ``origins``) are not
-        required for backward compatibility.
+        lossless-extension tables (``aliases``, ``origins``,
+        ``subclasses``) are not required for backward compatibility.
         """
         ds = self.datasets.get(dataset_name)
         if ds is None:
@@ -657,6 +686,45 @@ class DefineBuilder:
                 target = None
             if target is not None:
                 target.Alias.append(alias)
+
+    def _apply_subclasses(self, mdv: DEF.MetaDataVersion) -> None:
+        """Rebuild each Class's SubClass list from the optional ``subclasses`` dataset.
+
+        The datasets table's ``SubClassName`` column carries only the first
+        SubClass, with no ``ParentClass``. When the ``subclasses`` dataset is
+        present it is authoritative: every ItemGroupDef it names gets its
+        ``Class.SubClass`` list rebuilt, in ``OrderNumber`` order, with
+        ``ParentClass``. Rows naming an ItemGroupDef that does not exist are
+        ignored, as the ``aliases`` pass ignores them.
+
+        .. versionadded:: 0.3.0
+
+        Raises:
+            OdmlibValidationError: A row names an ItemGroupDef that has no
+                ``ClassName`` in the datasets table; a SubClass needs a Class.
+        """
+        rows = self._rows_as_dicts("subclasses")
+        if not rows:
+            return
+        by_igd: dict[str, list] = defaultdict(list)
+        for r in rows:
+            kwargs = {"Name": r["Name"]}
+            _optional(kwargs, "ParentClass", r.get("ParentClass"))
+            order = _int_or_none(r.get("OrderNumber"), "OrderNumber") or 0
+            by_igd[r["ItemGroupOID"]].append((order, DEF.SubClass(**kwargs)))
+        for igd in getattr(mdv, "ItemGroupDef", None) or []:
+            if igd.OID not in by_igd:
+                continue
+            klass = igd.__dict__.get("Class")
+            if klass is None:
+                raise OdmlibValidationError(
+                    f"The subclasses dataset has SubClass rows for ItemGroupDef "
+                    f"{igd.OID}, which has no ClassName in the datasets table",
+                    element_type="ItemGroupDef",
+                    hint="Set ClassName for that dataset, or remove its "
+                         "subclasses rows.")
+            ordered = sorted(by_igd[igd.OID], key=lambda t: t[0])
+            klass.SubClass = [sub for _, sub in ordered]
 
     def _build_metadata_version(self, *, item_group_defs, item_defs,
                                  code_lists, method_defs, value_list_defs,

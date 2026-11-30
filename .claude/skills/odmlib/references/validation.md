@@ -2,12 +2,13 @@
 
 Validation is where odmlib earns its keep: a document that *looks* right can still be
 non-conformant. Treat validation as part of producing a document, not an optional extra.
-There are four independent checks, and they catch different classes of problem.
+There are five independent checks — four in memory through `validate()`, plus XSD — and
+they catch different classes of problem.
 
 ## The one entry point: `validate()`
 
 `ODMElement.validate(collect_errors=False, oid_checker=None, conformance_checker=None,
-max_errors=None)` orchestrates the in-memory checks. Call it on the root to cover the whole
+max_errors=None, rule_checker=None)` orchestrates the in-memory checks. Call it on the root to cover the whole
 document.
 
 ```python
@@ -27,17 +28,19 @@ if errors:
 ```
 
 - `collect_errors=False` (default): fail-fast. Runs `verify_order`, then (if supplied)
-  `verify_oids` and `verify_conformance`. Returns `True` or raises the first error.
+  `verify_oids`, `verify_conformance` and `verify_business_rules`. Returns `True` or raises
+  the first error.
 - `collect_errors=True`: returns a `list` of `OdmlibError` (empty list == valid), holding
-  **every** defect all three layers can find.
+  **every** defect each layer can find.
 
-The three layers `validate()` can run:
+The four layers `validate()` can run:
 
 | Layer | Triggered by | Catches | Errors contributed |
 |---|---|---|---|
 | Element order | always | children declared out of schema order (`OdmlibElementOrderError`) | one per misordered element |
 | OID integrity | `oid_checker=` | duplicate OIDs; refs (`ItemOID`, `CodeListOID`, …) with no matching def (`OdmlibOIDError`) | one per duplicate and per bad reference |
 | Conformance | `conformance_checker=` | missing required attrs, invalid value-set values, wrong types (`OdmlibConformanceError`) | one per failing field |
+| Business rules | `rule_checker=` | spec rules the XSD cannot express (`OdmlibBusinessRuleError`; warnings as `OdmlibBusinessRuleWarning`) | one per error finding |
 
 So the list length tracks the number of *defects*, not the number of failing layers. A
 document with five dangling OID references yields five `OdmlibOIDError`s. Because the count
@@ -89,10 +92,10 @@ the marker. It is ignored when `collect_errors=False`.
 
 ### Not every checker can enumerate
 
-Full OID enumeration requires a checker implementing the *collecting protocol*. The modern
-`DynamicOIDRef` from `create_oid_checker()` does; the deprecated `rules/oid_ref.py` `OIDRef`
-classes (removed in 0.3.0) do not, and contribute at most **one** error for the whole OID
-layer. Custom duck-typed checkers likewise degrade gracefully rather than breaking.
+Full OID enumeration requires a checker implementing the *collecting protocol*. The
+`DynamicOIDRef` from `create_oid_checker()` does. A custom duck-typed checker without it
+degrades gracefully rather than breaking: it contributes at most **one** error for the whole
+OID layer.
 
 ```python
 from odmlib import is_collecting_checker
@@ -143,7 +146,7 @@ the same pass.
 an OID-shaped attribute which is *not* a real reference, pass it in `extra_skip_attrs` so it
 is not treated as a dangling ref.
 
-**`def:ArchiveLocationID` *is* checked (since 0.2.1).** Reference discovery keys off the `OID`
+**`def:ArchiveLocationID` *is* checked.** Reference discovery keys off the `OID`
 *suffix*, which in `define_2_1` covers `ItemOID`, `CodeListOID`, `MethodOID`, `CommentOID`,
 `WhereClauseOID`, `ValueListOID`, `StandardOID`, and `RoleCodeListOID`. Define-XML's
 `def:leaf/@ID` ↔ `ItemGroupDef/@def:ArchiveLocationID` pair does not fit that suffix rule, so
@@ -153,9 +156,6 @@ is not treated as a dangling ref.
 ```
 OdmlibOIDError: OID LF.DOES.NOT.EXIST referenced in attribute ArchiveLocationID is not found.
 ```
-
-Before 0.2.1 this link was unchecked and passed `verify_oids()` silently — if you are pinned to
-an older odmlib, verify it yourself or rely on XSD, which enforces `IDREF`.
 
 Genuinely uncovered links are those that are neither `*OID`-suffixed nor explicitly wired: check
 those yourself or via XSD.
@@ -196,6 +196,7 @@ After `verify_oids()` (or a collect-mode `validate()`) the checker is populated:
 |---|---|---|
 | `checker.oid_defs` | `list[str]` | element classes that **define** an OID (always via their `OID` attribute) |
 | `checker.ref_def` | `dict[str, str]` | reference attribute → the element class it must resolve to |
+| `checker.ref_def_any_of` | `dict[str, tuple[str, ...]]` | reference attribute → the element classes it may resolve to (ODM 2.0 workflow/timing refs such as `StartOID`, `SourceOID`) |
 | `checker.def_ref` | `dict[str, list[str]]` | def class → the reference attributes that may point at it |
 | `checker.ref_attrs` | `dict[str, list[str]]` | reference attribute → element classes that carry it |
 | `checker.oid` | `dict[str, str]` | OID value → defining element class (**populated during** `verify_oids`) |
@@ -252,6 +253,70 @@ whenever `is_oids_verified()` is False:
 `build_oid_index()` complements this: it returns an `OIDIndex` whose `find_all(oid)` gives
 every object carrying that OID — the quickest way to turn a reported OID back into the
 elements involved.
+
+## Business rules: spec rules the XSD cannot express
+
+Some rules live only in the specification prose, and some XSD constraints cannot be
+represented by odmlib's descriptors (an `xs:choice`, an exact count). The opt-in
+business-rule checker covers them. **Loading never runs it**, and `validate()` runs it only
+when you pass `rule_checker=`.
+
+```python
+from odmlib import create_rule_checker
+
+checker = create_rule_checker("odm_2_0")      # or "define_2_1"
+if not checker.check(odm):                    # collects everything, raises nothing
+    for finding in checker.findings:          # rule_id, severity, message, citation, path
+        print(finding)
+odm.verify_business_rules(checker)            # fail-fast: OdmlibBusinessRuleError
+errors = odm.validate(collect_errors=True, oid_checker=create_oid_checker("odm_2_0"),
+                      rule_checker=checker)   # the fourth layer
+```
+
+The ODM 2.0 rules (`odmlib/odm_2_0/rules/business_rules.py`):
+
+| Rule | Element | Severity | Checks |
+|---|---|---|---|
+| ODM20-M01 | ItemGroupData | error | `ItemGroupRepeatKey` present exactly when the ItemGroupDef's `Repeating` is not `No` (a row numbered by `ItemGroupDataSeq` needs no key) |
+| ODM20-M02 | ItemData | error | no `Value` when `IsNull="Yes"` |
+| ODM20-D001 | AbsoluteTimingConstraint | error | exactly one of `StudyEventGroupOID` / `StudyEventOID` |
+| ODM20-D105 | TransitionTimingConstraint | warning | `MethodOID` used: the spec forbids it alongside `TimepointTarget`, which the XSD requires |
+| ODM20-D107 | TranslatedText | error / warning | `Type` is `text/plain` or `application/xhtml+xml`, and agrees with the `div` markup |
+| ODM20-X01 | FormalExpression | error | exactly one of `Code` / `ExternalCodeLib` (the XSD's `xs:choice`) |
+| ODM20-X02 | Association | error | exactly two `KeySet`s |
+| ODM20-SC01 / SC02 | SubClass / Class | error | `ParentClass` names the Class or another SubClass; no cycles |
+
+Define-XML 2.1 has `DEF21-SC01`/`SC02`, the same SubClass checks. That is deliberate: the
+225 published Define-XML conformance rules, and checks on the file as written (line
+numbers, element order, undeclared content), belong to tools built on odmlib, such as
+defineutils' `defineconform`. odmlib checks the content of the model.
+
+Things to know:
+
+- **ODM20-M01 needs metadata.** It looks up the ItemGroupDef for the enclosing
+  ClinicalData's `StudyOID`/`MetaDataVersionOID`. For a data-only file, pass the metadata:
+  `create_rule_checker("odm_2_0", metadata=metadata_odm)` (an `ODM`, `Study` or
+  `MetaDataVersion`, or a list). Without it the rule is **skipped**, not passed:
+  `checker.skipped` lists every skip with its reason.
+- **Findings, not exceptions.** `check()` fills `checker.findings` (also `.errors` and
+  `.warnings`) and returns `True` when none is an error. `verify_business_rules()` raises the
+  first error and issues each warning met before it; `validate()` collects the errors and
+  issues the warnings. `warnings_as_errors=True` promotes warnings (their `severity` still
+  says `"warning"`).
+- **Pick rules with `select=` / `ignore=`** (lists of rule IDs; an unknown ID raises
+  `OdmlibTypeError`).
+- **Reusable.** Each run resets `findings` and `skipped`, so one checker can check many
+  documents — unlike an OID checker.
+- **A check never changes the tree.** Rules read `element.__dict__` only, so they are safe
+  on a permissively loaded document.
+- **Custom rules.** `BusinessRuleChecker(rules, ...)` takes any sequence of
+  `odmlib.business_rules.Rule(id, element, severity, summary, citation, check)`;
+  `check(element, ctx)` yields a message, a `(severity, message)` tuple, or `Skip(reason)`.
+  `ctx` gives `root`, `ancestors`, `parent`, `nearest(*class_names)` and the metadata lookup.
+
+Where the ODM v2.0 spec and XSD disagree, odmlib follows the XSD; the odm-v2 skill's
+`reference/discrepancies.md` lists the conflicts, which are the source of most of these
+rules.
 
 ## Conformance vs XSD — they are complementary
 

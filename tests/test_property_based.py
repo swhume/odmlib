@@ -9,56 +9,51 @@ Requires hypothesis>=6.0 (installed via ``pip install odmlib[test]`` or
 ``pip install odmlib[dev]``).
 """
 import json
+import re
 import pytest
 
-try:
-    from hypothesis import given, strategies as st, assume, settings, HealthCheck
-    HYPOTHESIS_AVAILABLE = True
-except ImportError:
-    HYPOTHESIS_AVAILABLE = False
+# The class bodies below evaluate @given(...) and st.* at import time, so the
+# module must be skipped before they run. A try/except with a skipif marker is
+# not enough: without hypothesis, ``given`` is undefined and the module fails
+# to import, which is a collection error rather than a skip.
+pytest.importorskip(
+    "hypothesis", reason="hypothesis not installed — install with pip install odmlib[test]")
 
-pytestmark = pytest.mark.skipif(
-    not HYPOTHESIS_AVAILABLE,
-    reason="hypothesis not installed — install with pip install odmlib[test]",
-)
+from hypothesis import given, strategies as st, assume, settings, HealthCheck  # noqa: E402
 
-import odmlib.odm_1_3_2.model as ODM
-from odmlib.exceptions import OdmlibTypeError, OdmlibValidationError
-import odmlib.ns_registry as NS
+import odmlib.odm_1_3_2.model as ODM  # noqa: E402
+from odmlib.exceptions import OdmlibTypeError, OdmlibValidationError  # noqa: E402
+import odmlib.ns_registry as NS  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Reusable strategies (only defined when hypothesis is available)
+# Reusable strategies
 # ---------------------------------------------------------------------------
 
-if HYPOTHESIS_AVAILABLE:
-    # Valid OID: starts with a letter, then alphanumeric / dot / underscore
-    oid_strategy = st.from_regex(r"[A-Za-z][A-Za-z0-9._]{0,63}", fullmatch=True)
+_XS_INTEGER = re.compile(r"[+-]?[0-9]+")
+_XML_WHITESPACE = " \t\n\r"
 
-    # Valid Name: non-empty printable text, stripped of leading/trailing whitespace
-    name_strategy = st.text(
-        alphabet=st.characters(whitelist_categories=("L", "N", "Pd", "Pc")),
-        min_size=1,
-        max_size=64,
-    ).filter(lambda s: s.strip() == s and len(s) > 0)
+# Valid OID: starts with a letter, then alphanumeric / dot / underscore
+oid_strategy = st.from_regex(r"[A-Za-z][A-Za-z0-9._]{0,63}", fullmatch=True)
 
-    # Valid DataType values for ItemDef in ODM 1.3.2
-    data_type_strategy = st.sampled_from([
-        "text", "integer", "float", "date", "time", "datetime",
-        "string", "boolean",
-    ])
-else:
-    # Placeholder sentinels so that class-body annotations resolve at import time
-    oid_strategy = None
-    name_strategy = None
-    data_type_strategy = None
+# Valid Name: non-empty printable text, stripped of leading/trailing whitespace
+name_strategy = st.text(
+    alphabet=st.characters(whitelist_categories=("L", "N", "Pd", "Pc")),
+    min_size=1,
+    max_size=64,
+).filter(lambda s: s.strip() == s and len(s) > 0)
+
+# Valid DataType values for ItemDef in ODM 1.3.2
+data_type_strategy = st.sampled_from([
+    "text", "integer", "float", "date", "time", "datetime",
+    "string", "boolean",
+])
 
 
 # ---------------------------------------------------------------------------
 # OID round-trips
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skipif(not HYPOTHESIS_AVAILABLE, reason="hypothesis not installed")
 class TestOIDRoundTrips:
     """OID values must survive serialisation round-trips without mutation."""
 
@@ -115,7 +110,6 @@ class TestOIDRoundTrips:
 # Integer descriptor
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skipif(not HYPOTHESIS_AVAILABLE, reason="hypothesis not installed")
 class TestIntegerDescriptor:
     """The Integer descriptor should accept ints and int-convertible strings."""
 
@@ -134,16 +128,15 @@ class TestIntegerDescriptor:
         assert ir.OrderNumber == value
 
     @given(value=st.text(min_size=1, max_size=10).filter(
-        # Reject anything Python's int() would parse: optional +/- sign,
-        # surrounding whitespace, then digits.  Previously missed leading
-        # "+" (e.g. "+0"), causing Hypothesis to find a false-positive
-        # falsifying example.
-        lambda s: s.strip() != "" and not s.strip().lstrip("+-").isdigit()
+        # Keep only strings outside the xs:integer lexical space: an optional
+        # sign and ASCII digits, after stripping XML whitespace. str.isdigit()
+        # is the wrong test -- it is true for Arabic-Indic digits and
+        # superscripts, which the XSD rejects -- and int() also accepts "1_0".
+        lambda s: not _XS_INTEGER.fullmatch(s.strip(_XML_WHITESPACE))
     ))
     @settings(max_examples=50, suppress_health_check=[HealthCheck.function_scoped_fixture])
     def test_non_numeric_string_raises(self, value):
-        """Non-numeric strings must raise OdmlibTypeError for integer fields."""
-        assume(not value.strip().lstrip("+-").isdigit())
+        """Strings outside xs:integer must raise OdmlibTypeError for integer fields."""
         with pytest.raises(OdmlibTypeError):
             ODM.ItemRef(ItemOID="IT.TEST", OrderNumber=value, Mandatory="Yes")
 
@@ -161,7 +154,6 @@ class TestIntegerDescriptor:
 # ValueSetString descriptor
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skipif(not HYPOTHESIS_AVAILABLE, reason="hypothesis not installed")
 class TestValueSetStringDescriptor:
     """ValueSetString rejects values not in the declared valueset."""
 
@@ -212,7 +204,6 @@ class TestValueSetStringDescriptor:
 # String descriptor
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skipif(not HYPOTHESIS_AVAILABLE, reason="hypothesis not installed")
 class TestStringDescriptor:
     """String descriptors accept any str and reject non-str values."""
 
@@ -235,7 +226,6 @@ class TestStringDescriptor:
 # Structural invariants
 # ---------------------------------------------------------------------------
 
-@pytest.mark.skipif(not HYPOTHESIS_AVAILABLE, reason="hypothesis not installed")
 class TestStructuralInvariants:
     """Structural properties that must hold for any valid odmlib object."""
 

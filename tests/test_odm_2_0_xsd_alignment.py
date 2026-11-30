@@ -49,11 +49,14 @@ Run ``python tests/test_odm_2_0_xsd_alignment.py`` to print the current
 divergences as ready-to-paste literals when updating the allowlists.
 """
 import ast
+import functools
 import glob
 import json
 import os
 import xml.etree.ElementTree as ET
 from unittest import TestCase
+
+import xmlschema
 
 import odmlib.odm_element as OE
 import odmlib.odm_2_0.model as ODM2
@@ -116,8 +119,29 @@ def _xsd_attributes(node, seen=None):
     return out
 
 
+def _merge_adjacent_repeats(children):
+    """Fold consecutive refs to the same element into one list entry.
+
+    ``Association`` is ``(KeySet, KeySet, Annotation)``: two refs to the same
+    element, which odmlib models as a single ``KeySet`` list. Unmerged, the
+    first comparison sees two singles (``elem-list``) and an extra slot in the
+    sequence (``elem-order``). The merged entry is required if either ref is.
+    Only adjacent refs merge; ``A, B, A`` stays as three entries.
+    """
+    merged = []
+    for name, is_list, required in children:
+        if merged and merged[-1][0] == name:
+            merged[-1] = (name, True, merged[-1][2] or required)
+        else:
+            merged.append((name, is_list, required))
+    return merged
+
+
 def _xsd_children(node, seen=None):
-    """Return [(name, is_list, required)] in XSD sequence order, expanding groups."""
+    """Return [(name, is_list, required)] in XSD sequence order, expanding groups.
+
+    Adjacent refs to the same element are merged into one list entry.
+    """
     seen = set() if seen is None else seen
     out = []
     for child in node:
@@ -143,7 +167,7 @@ def _xsd_children(node, seen=None):
                 # odmlib cannot express xs:choice; every arm is optional to it.
                 inner = [(n, is_list, False) for (n, is_list, _) in inner]
             out.extend(inner)
-    return out
+    return _merge_adjacent_repeats(out)
 
 
 def _xsd_element(name):
@@ -189,11 +213,16 @@ def compare_model_to_xsd():
         if has_content:
             xsd_attrs = [("_content", False)] + xsd_attrs
         xsd_attr_req = dict(xsd_attrs)
-        model_attr_req = {a: d.required for a, d in cls._attrs.items()}
+        # xsi:* attributes (namespace "xs") are allowed on any element, and a
+        # markup descriptor carries a child element, not an attribute
+        model_attr_req = {a: d.required for a, d in cls._attrs.items()
+                          if d.namespace != "xs" and not getattr(d, "is_markup", False)}
+        markup = [d for d in cls._attrs.values() if getattr(d, "is_markup", False)]
         model_children = {
             e: (isinstance(d, T.ODMListObject), d.required)
             for e, d in cls._elems.items()
         }
+        model_children.update({d.xsd_ref: (False, d.required) for d in markup})
 
         found = set()
         for attr, required in xsd_attr_req.items():
@@ -224,7 +253,9 @@ def compare_model_to_xsd():
 
         shared = set(xsd_child_spec) & set(model_children)
         xsd_order = [n for n, _, _ in xsd_children if n in shared]
-        model_order = [e for e in cls._elems if e in shared]
+        # to_xml() writes markup straight after the text, before any _elems child
+        model_order = [e for e in [d.xsd_ref for d in markup] + list(cls._elems)
+                       if e in shared]
         if xsd_order != model_order:
             found.add("elem-order")
 
@@ -364,80 +395,104 @@ def compare_valuesets_to_model():
 
 
 # ---------------------------------------------------------------------------
+# Comparison D -- reachability and text content (crfutils plan §4A)
+# ---------------------------------------------------------------------------
+
+def xsd_reachable_from(root, stop=frozenset()):
+    """XSD element names reachable from *root* through the content models.
+
+    Elements named in *stop* are not entered, so nothing reachable only through
+    them is included.
+    """
+    seen, stack = set(), [root]
+    while stack:
+        name = stack.pop()
+        if name in seen or name not in ELEM_TYPE or name in stop:   # skips xhtml:div
+            continue
+        seen.add(name)
+        stack.extend(child for child, _, _ in _xsd_children(CTYPES[ELEM_TYPE[name]]))
+    return seen
+
+
+def model_reachable_from(root):
+    """Model classes reachable from *root*, resolving each child by name.
+
+    This is how crfutils' crfmetrics builds its element inventory:
+    ``getattr(model, name, descriptor.element_class)`` for every ``_elems`` entry.
+    """
+    seen, stack = set(), [MODEL[root]]
+    while stack:
+        cls = stack.pop()
+        if cls.__name__ in seen:
+            continue
+        seen.add(cls.__name__)
+        stack.extend(getattr(ODM2, name, d.element_class) for name, d in cls._elems.items())
+    return seen
+
+
+@functools.lru_cache(maxsize=None)
+def _compiled_schema():
+    """The bundled ODM 2.0 XSD compiled by xmlschema, for lexical-space checks."""
+    return xmlschema.XMLSchema(os.path.join(SCHEMA_DIR, "ODM.xsd"))
+
+
+def content_allows_empty(name):
+    """True when the XSD text content of element *name* may be empty.
+
+    Returns None for an element with no text content. The answer comes from
+    xmlschema: is ``""`` in the content type's lexical space? Reading only
+    enumerations and patterns (``_classify``) treats a restriction of a
+    built-in such as ``xs:dateTime`` or ``xs:NMTOKEN`` as free text, and so
+    wrongly allows ``<DateTimeStamp/>``, ``<FlagValue/>`` and ``<FlagType/>``.
+    """
+    xsd_type = _compiled_schema().elements[name].type
+    if xsd_type.is_simple():
+        return xsd_type.is_valid("")
+    if xsd_type.mixed:
+        return True
+    if xsd_type.has_simple_content():
+        return xsd_type.content.is_valid("")
+    return None
+
+
+def required_content_that_may_be_empty():
+    """Classes whose ``_content`` is required although the XSD allows it empty."""
+    return {name for name, cls in MODEL.items()
+            if "_content" in cls._attrs and cls._attrs["_content"].required
+            and name in ELEM_TYPE and content_allows_empty(name)}
+
+
+def content_that_must_not_be_empty_but_may_be():
+    """Classes whose ``_content`` is optional (or absent) although the XSD forbids empty text."""
+    return {name for name, cls in MODEL.items()
+            if name in ELEM_TYPE and content_allows_empty(name) is False
+            and not ("_content" in cls._attrs and cls._attrs["_content"].required)}
+
+
+# ---------------------------------------------------------------------------
 # Allowlists -- shrink these as each alignment phase lands
 # ---------------------------------------------------------------------------
 
 #: Per-element divergences between the model and the bundled ODM 2.0 XSD.
 MODEL_XSD_DIVERGENCES: dict[str, set[str]] = {
-    "Location": {
-        "elem-missing:Query",
-    },
-    "ODM": {
-        "elem-missing:Association",
-        "elem-missing:ClinicalData",
-        "elem-missing:ReferenceData",
-    },
-    "TranslatedText": {
-        "elem-missing:xhtml:div",
-    },
 }
 
-#: XSD elements with no model class at all. The ClinicalData/ReferenceData
-#: subtree among these is deliberately deferred to v0.3.0.
-CLASSES_MISSING_FROM_MODEL: set[str] = {
-    "Annotation",
-    "Association",
-    "AuditRecord",
-    "ClinicalData",
-    "Comment",
-    "DateTimeStamp",
-    "Flag",
-    "FlagType",
-    "FlagValue",
-    "InvestigatorRef",
-    "ItemData",
-    "ItemGroupData",
-    "KeySet",
-    "Query",
-    "ReasonForChange",
-    "ReferenceData",
-    "Signature",
-    "SignatureRef",
-    "SiteRef",
-    "SourceID",
-    "StudyEventData",
-    "SubjectData",
-    "UserRef",
-    "Value",
-}
+#: XSD elements with no model class at all. Empty since v0.3.0 modelled the
+#: ClinicalData, ReferenceData and Association layer (plan P4).
+CLASSES_MISSING_FROM_MODEL: set[str] = set()
 
 #: Model classes that are not declared as elements anywhere in the ODM 2.0
 #: XSD -- ODM 1.3.2 carry-over.
 CLASSES_NOT_IN_XSD: set[str] = set()
 
 #: Model classes absent from ``model.pyi``.
-STUB_CLASSES_MISSING: set[str] = {
-    "CDISCNotes",
-    "CRFCompletionInstructions",
-    "Definition",
-    "ImplementationNotes",
-    "Prompt",
-    "WhereClauseRef",
-}
+STUB_CLASSES_MISSING: set[str] = set()
 
 #: ``model.pyi`` classes that no longer exist in the model.
 STUB_CLASSES_EXTRA: set[str] = set()
 
 #: Classes whose ``model.pyi`` field list does not match the model.
-STUB_FIELD_MISMATCHES: set[str] = {
-    "CodeListItem",
-    "ItemGroupDef",
-    "ItemRef",
-    "MethodDef",
-    "ODM",
-    "Study",
-    "StudyEventDef",
-}
+STUB_FIELD_MISMATCHES: set[str] = set()
 
 #: ``odm_2_0`` valueset keys that match no ``ValueSetString`` descriptor. These
 #: are inert -- unused data, not a validation hole. Keys for classes that do not
@@ -453,10 +508,15 @@ VALUESET_MISSING_KEYS: set[str] = set()
 
 #: Attributes whose value set does not match what the XSD type permits --
 #: missing, wrong values, or a closed list where the XSD is an extensible union
-#: or a pattern. Only *modelled* classes are compared, so the ClinicalData-layer
-#: attributes will appear here of their own accord when v0.3.0 adds their
-#: classes, with the values the XSD requires.
-VALUESET_VALUE_FINDINGS: set[str] = set()
+#: or a pattern. Only *modelled* classes are compared.
+VALUESET_VALUE_FINDINGS: set[str] = {
+    # A documented waiver (0.3.0 plan, D2): CDASHIG is in odmlib's Standard.Name but
+    # not in the XSD's closed StandardName enumeration (odm-v2 discrepancies.md D080).
+    # The spec types Name as text and points at the extensible CT codelist, and CDASH
+    # CRFs need it. The bundled XSD stays the official one, so ODMSchemaValidator still
+    # rejects CDASHIG; tests/test_odm_2_0_cdashig.py pins both sides.
+    "valueset-values:Standard.Name",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -568,6 +628,78 @@ class TestValuesetsMatchModel(TestCase):
         self.assertEqual(
             (unexpected, stale), (set(), set()),
             _diff_message("valueset/XSD value mismatches", unexpected, stale))
+
+
+class TestModelCoversTheXSD(TestCase):
+    """Properties crfutils relies on when it loads a CRF strictly and walks the model."""
+
+    def test_every_metadata_element_is_reachable_from_odm(self):
+        """Each XSD element reachable from Study has a model class reachable from ODM."""
+        xsd = xsd_reachable_from("Study")
+        model = model_reachable_from("ODM")
+        self.assertGreater(len(xsd), 90)
+        self.assertEqual(sorted(xsd - model), [])
+
+    def test_admin_data_is_reachable_from_odm(self):
+        """AdminData too, including the Query (and its audit trail) that Location holds."""
+        xsd = xsd_reachable_from("AdminData")
+        self.assertIn("Query", xsd)
+        self.assertEqual(sorted(xsd - model_reachable_from("ODM")), [])
+
+    def test_every_xsd_element_is_reachable_from_odm(self):
+        """The whole schema: every ODM element the XSD declares has a class reachable from ODM.
+
+        Reachability alone would pass with a class modelled under the wrong parent, so
+        the count is pinned too: 149 elements in the ODM 2.0 XSD, 149 model classes.
+        """
+        xsd = xsd_reachable_from("ODM")
+        model = model_reachable_from("ODM")
+        self.assertEqual(len(ELEM_TYPE), 149)
+        self.assertEqual(sorted(set(ELEM_TYPE) - xsd), [])
+        self.assertEqual(sorted(xsd - model), [])
+        self.assertEqual(len(MODEL), 149)
+
+    def test_text_content_is_optional_where_the_xsd_allows_it_empty(self):
+        """An empty element the XSD accepts must load strictly (plan O1/O3).
+
+        Until v0.3.0, ``<TranslatedText/>``, ``<CheckValue/>`` and 16 other
+        text-only elements raised "Missing required keyword argument _content".
+        """
+        self.assertEqual(sorted(required_content_that_may_be_empty()), [])
+
+    def test_text_content_is_required_where_the_xsd_forbids_empty(self):
+        """The converse: an empty element the XSD rejects must not load strictly.
+
+        ``DateTimeStamp`` (``xs:dateTime``), ``FlagValue`` and ``FlagType`` (``name``,
+        minLength 1) are the three; each declares ``_content`` required.
+        """
+        self.assertEqual(sorted(content_that_must_not_be_empty_but_may_be()), [])
+        for name in ("DateTimeStamp", "FlagValue", "FlagType"):
+            with self.subTest(element=name):
+                self.assertTrue(MODEL[name]._attrs["_content"].required)
+
+
+class TestGuardMachinery(TestCase):
+    """Self-tests for comparison helpers that matter only for the data layer (P4)."""
+
+    def test_repeated_refs_merge_into_a_list(self):
+        """Association's two KeySet refs become one required list, not two singles."""
+        self.assertEqual(_xsd_children(CTYPES[ELEM_TYPE["Association"]]),
+                         [("KeySet", True, True), ("Annotation", False, True)])
+        self.assertEqual(
+            _merge_adjacent_repeats([("A", False, False), ("A", False, True),
+                                     ("B", False, True), ("A", False, False)]),
+            [("A", True, True), ("B", False, True), ("A", False, False)])
+
+    def test_content_check_uses_lexical_space(self):
+        """Restrictions of xs:dateTime and xs:NMTOKEN forbid "", which a pattern/enum reader misses."""
+        for name in ("DateTimeStamp", "FlagValue", "FlagType"):
+            with self.subTest(element=name):
+                self.assertIs(content_allows_empty(name), False)
+        for name in ("TranslatedText", "CheckValue", "Value", "WorkflowEnd"):
+            with self.subTest(element=name):
+                self.assertIs(content_allows_empty(name), True)
+        self.assertIsNone(content_allows_empty("ItemGroupDef"))
 
 
 # ---------------------------------------------------------------------------

@@ -1,48 +1,71 @@
 import odmlib.odm_element as OE
 import odmlib.typed as T
 import odmlib.ns_registry as NS
+import odmlib.subclass_hierarchy as SH
+
+#: Namespace prefixes this model uses besides its default ``odm`` namespace.
+AUXILIARY_NAMESPACES = {
+    "xs": "http://www.w3.org/2001/XMLSchema-instance",
+    "xml": "http://www.w3.org/XML/1998/namespace",
+    "xlink": "http://www.w3.org/1999/xlink",
+}
+
+
+def register_namespaces():
+    """Register the auxiliary namespace prefixes this model uses (not its default).
+
+    The model registers them once, when it is imported, and
+    ``NamespaceRegistry.reset()`` removes them again. The loaders call this from
+    ``create_document`` so that a document loaded after a reset still resolves
+    and declares these prefixes. Safe to call repeatedly. Registering the
+    default namespace is the loader's job.
+
+    .. versionadded:: 0.3.0
+    """
+    for prefix, uri in AUXILIARY_NAMESPACES.items():
+        NS.NamespaceRegistry(prefix=prefix, uri=uri)
+
 
 NS.NamespaceRegistry(prefix="odm", uri="http://www.cdisc.org/ns/odm/v2.0", is_default=True)
-NS.NamespaceRegistry(prefix="xs", uri="http://www.w3.org/2001/XMLSchema-instance")
-NS.NamespaceRegistry(prefix="xml", uri="http://www.w3.org/XML/1998/namespace")
-NS.NamespaceRegistry(prefix="xlink", uri="http://www.w3.org/1999/xlink")
+register_namespaces()
 
 
 class TranslatedText(OE.ODMElement):
     """A piece of text in a specific language, used inside Description and similar elements.
 
-    .. note::
+    The XSD types TranslatedText as ``mixed="true"`` with an optional
+    ``xhtml:div`` child, so the text may be plain or marked up as XHTML. The
+    text before the div is ``_content``; the div, and any text after it, is
+    held as one markup string in ``div``. Both round-trip through XML and JSON::
 
-       **Known approximation.** The XSD types TranslatedText as
-       ``mixed="true"`` with an optional ``xhtml:div`` child, so a document
-       may mark the text up as XHTML. odmlib models the text-only form: an
-       ``xhtml:div`` present in a source document is dropped on load, and
-       cannot be written. Plain-text TranslatedText -- overwhelmingly the
-       common case -- round-trips exactly.
+        TranslatedText(lang="en", Type="application/xhtml+xml",
+                       div='<div xmlns="http://www.w3.org/1999/xhtml"><p>Weight</p></div>')
 
-       Two things stand behind this. Faithful XHTML would need a model class
-       for every element ``ODM-xhtml.xsd`` allows (``p``, ``b``, ``table``
-       and the rest, deeply recursive and themselves mixed), because the
-       loader resolves children by tag name against this module. And odmlib
-       never reads ElementTree's ``tail``, so text *following* a child
-       element is lost silently even where the child is modelled. An opaque
-       text-only ``div`` was tried in v0.2.1 and withdrawn: it could not
-       carry markup either -- text assigned to it is XML-escaped on write --
-       so it added a foreign-namespace dependency for no gain. Validate with
-       :class:`~odmlib.odm_parser.ODMSchemaValidator` if a source document
-       may contain markup.
+    ``div`` is stored in a canonical form that declares its own XHTML namespace,
+    so it is written correctly whatever namespaces are registered. Markup written
+    without a namespace (``"<div><p>Weight</p></div>"``) is placed in the XHTML
+    namespace.
+
+    .. versionchanged:: 0.3.0
+       ``_content`` is optional (``<TranslatedText/>`` is schema-valid), the
+       ``xhtml:div`` child is preserved in ``div`` instead of being dropped on
+       load, and ``lang`` must be an ``xs:language`` code.
 
     Attributes:
         lang (str): BCP 47 language tag (xml:lang attribute), e.g. "en".
         Type (str, required): Media-type qualifier for the text (XSD type
-            ``text``, free-text, ``use="required"``), e.g. ``"text/plain"``.
+            ``text``, free-text, ``use="required"``). The spec allows only
+            ``"text/plain"`` and ``"application/xhtml+xml"`` (the latter for
+            text marked up with ``div``); odmlib accepts any XSD-valid value.
             Required by the ODM 2.0 schema.
-        _content (str, required): The actual text content.
+        _content (str): The text content, or the text before ``div``.
+        div (str): The ``xhtml:div`` child as markup, plus any text after it.
     """
 
-    lang = T.String(namespace="xml")
+    lang = T.Language(namespace="xml")
     Type = T.String(required=True)
-    _content = T.String(required=True)
+    _content = T.String(required=False)
+    div = T.XHTMLDiv()
 
 
 class Description(OE.ODMElement):
@@ -141,6 +164,27 @@ class CommentDef(OE.ODMElement):
 
 
 class Coding(OE.ODMElement):
+    """A code from an external coding system (MedDRA, SNOMED CT, LOINC, CDISC CT...).
+
+    .. note::
+       ``CommentOID`` is typed differently by the two ODM v2.0 sources. The XSD makes
+       it free ``text``, so odmlib loads any value, including ``""``. The specification
+       calls it a reference to a ``CommentDef``, so
+       :func:`~odmlib.oid_generator.create_oid_checker` checks it as one and
+       ``verify_oids`` reports a value that names no ``CommentDef``. odmlib keeps
+       both behaviours deliberately.
+
+    Attributes:
+        Code (str): The code value.
+        System (str, required): The coding system, e.g. a URI or name.
+        SystemName (str): Human-readable name of the system.
+        SystemVersion (str): Version of the system.
+        Label (str): Human-readable label for the code.
+        href (str): URL for the code or system.
+        ref (str): Reference to the code within the system.
+        CommentOID (str): The CommentDef that comments on this coding (see note).
+    """
+
     Code = T.String(required=False)
     System = T.String(required=True)
     SystemName = T.String()
@@ -148,7 +192,8 @@ class Coding(OE.ODMElement):
     Label = T.String()
     href = T.String()
     ref = T.String()
-    CommentOID = T.OIDRef(required=False)
+    # the XSD types Coding/@CommentOID as free text, not oidref, so "" is valid
+    CommentOID = T.String(required=False)
 
 
 class Alias(OE.ODMElement):
@@ -203,9 +248,20 @@ class Standard(OE.ODMElement):
        ``xs:string``), so its listed terms are documentation and other values
        are still accepted.
 
+    .. versionchanged:: 0.3.0
+       ``Name`` accepts ``"CDASHIG"``, which CDASH CRFs need.
+
+    .. note::
+
+       ``CDASHIG`` is not in the bundled ODM 2.0 XSD's closed ``StandardName``
+       enumeration, so a document that uses it loads and round-trips in odmlib
+       but fails :class:`~odmlib.odm_parser.ODMSchemaValidator`. The spec types
+       ``Name`` as text drawn from an extensible CT codelist; odmlib keeps the
+       official XSD unpatched. See ``ODM20_SPEC_ISSUES.md``.
+
     Attributes:
         OID (str, required): Unique identifier.
-        Name (str, required): The standard, e.g. "SDTMIG", "CDISC/NCI".
+        Name (str, required): The standard, e.g. "SDTMIG", "CDISC/NCI", "CDASHIG".
         Type (str, required): "IG" for an implementation guide, "CT" for
             controlled terminology.
         PublishingSet (str): The publishing set, e.g. "SDTM", "ADaM".
@@ -232,7 +288,7 @@ class StudyEventRef(OE.ODMElement):
 
     Attributes:
         StudyEventOID (str, required): OID of the referenced StudyEventDef.
-        OrderNumber (int): Position of this event in the sequence.
+        OrderNumber (int): Position of this event in the sequence (a positive integer).
         Mandatory (str, required): Whether collection of this event is
             mandatory ("Yes" or "No").
         CollectionExceptionConditionOID (str): OID of a ConditionDef that,
@@ -240,7 +296,7 @@ class StudyEventRef(OE.ODMElement):
     """
 
     StudyEventOID = T.OIDRef(required=True)
-    OrderNumber = T.Integer(required=False)
+    OrderNumber = T.PositiveInteger(required=False)
     Mandatory = T.ValueSetString(required=True)
     CollectionExceptionConditionOID = T.OIDRef()
 
@@ -308,7 +364,8 @@ class ItemGroupRef(OE.ODMElement):
 
     Attributes:
         ItemGroupOID (str, required): OID of the referenced ItemGroupDef.
-        OrderNumber (int): Position of this item group in the sequence.
+        OrderNumber (int): Position of this item group in the sequence (a positive
+            integer).
         Mandatory (str, required): Whether collection of this item group is
             mandatory ("Yes" or "No").
         CollectionExceptionConditionOID (str): OID of a ConditionDef that,
@@ -317,7 +374,7 @@ class ItemGroupRef(OE.ODMElement):
 
     ItemGroupOID = T.OIDRef(required=True)
     MethodOID = T.OIDRef()
-    OrderNumber = T.Integer(required=False)
+    OrderNumber = T.PositiveInteger(required=False)
     Mandatory = T.ValueSetString(required=True)
     CollectionExceptionConditionOID = T.OIDRef()
 
@@ -478,11 +535,16 @@ class WhereClauseRef(OE.ODMElement):
 class CheckValue(OE.ODMElement):
     """A single value used in a RangeCheck comparison.
 
+    .. versionchanged:: 0.3.0
+       ``_content`` is optional: the XSD types it as an unrestricted string, so
+       ``<CheckValue/>`` is valid, and whitespace such as ``<CheckValue> </CheckValue>``
+       is a real value that loads as ``" "``.
+
     Attributes:
-        _content (str, required): The check value as a string.
+        _content (str): The check value as a string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class ErrorMessage(OE.ODMElement):
@@ -492,12 +554,16 @@ class ErrorMessage(OE.ODMElement):
 class Code(OE.ODMElement):
     """The inline source text of a FormalExpression.
 
+    .. versionchanged:: 0.3.0
+       ``_content`` is optional: the XSD types it as an unrestricted string, so
+       ``<Code/>`` is valid.
+
     Attributes:
-        _content (str, required): The expression source, written in the
+        _content (str): The expression source, written in the
             language named by the parent FormalExpression's Context.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class ExternalCodeLib(OE.ODMElement):
@@ -671,6 +737,9 @@ class SubClass(OE.ODMElement):
        attribute rather than by nesting SubClass elements, so this class has
        no children.
 
+    .. versionchanged:: 0.3.0
+       Added :meth:`parent_chain`; see :mod:`odmlib.subclass_hierarchy`.
+
     Attributes:
         Name (str, required): The subclass name, e.g. "ADVERSE EVENT".
         ParentClass (str): The class or subclass this one sits beneath.
@@ -678,6 +747,21 @@ class SubClass(OE.ODMElement):
 
     Name = T.ValueSetString(required=True)
     ParentClass = T.ValueSetString()
+
+    def parent_chain(self, klass):
+        """The names from this SubClass up to *klass*: ``[self, parent, ..., Class]``.
+
+        Args:
+            klass: The Class that contains this SubClass (a SubClass holds no
+                reference to its parent element).
+
+        Raises:
+            OdmlibValidationError: This SubClass is not in *klass*, or the
+                hierarchy is inconsistent.
+
+        .. versionadded:: 0.3.0
+        """
+        return SH.parent_chain(self, klass)
 
 
 class Class(OE.ODMElement):
@@ -688,6 +772,9 @@ class Class(OE.ODMElement):
        attribute, not as the Define-XML-style ``ItemGroupDef/@Class``
        attribute.
 
+    .. versionchanged:: 0.3.0
+       Added :meth:`subclass_tree`.
+
     Attributes:
         Name (str, required): The class name, e.g. "FINDINGS".
         SubClass (list): Subclasses beneath this class.
@@ -696,9 +783,35 @@ class Class(OE.ODMElement):
     Name = T.ValueSetString(required=True)
     SubClass = T.ODMListObject(element_class=SubClass)
 
+    def subclass_tree(self):
+        """The SubClass hierarchy as nested dicts of names, built from ``ParentClass``.
+
+        ``{"BASIC DATA STRUCTURE": {"TIME-TO-EVENT": {"MEDICAL DEVICE TIME-TO-EVENT": {}}}}``
+
+        Raises:
+            OdmlibValidationError: Two SubClasses share a name, a ``ParentClass``
+                names neither the Class nor a SubClass, or the links form a cycle.
+
+        .. versionadded:: 0.3.0
+        """
+        return SH.subclass_tree(self)
+
 
 class ItemGroupDef(OE.ODMElement):
-    """ represents ODM v2.0 ItemGroupDef and can serialize as JSON or XML"""
+    """ represents ODM v2.0 ItemGroupDef and can serialize as JSON or XML
+
+    The XSD lets ``ItemGroupRef`` and ``ItemRef`` children interleave in any order
+    (the repeating ``ItemGroupDefGroup``). The two lists are views onto one ordered
+    sequence: a loaded ItemGroupDef keeps its document order, a child appended to
+    either list goes after every existing child, and serialization writes that order.
+    Use ``igd.children("ItemRef", "ItemGroupRef")`` to read the combined sequence.
+    Iterating the ItemGroupDef itself still yields only its ItemRefs.
+
+    .. versionchanged:: 0.3.0
+       Interleaved ``ItemGroupRef``/``ItemRef`` order is preserved. Previously every
+       ItemGroupRef was written before every ItemRef, which could reorder the
+       questions of a form that has no OrderNumbers.
+    """
 
     OID = T.OID(required=True)
     Name = T.Name(required=True)
@@ -717,8 +830,8 @@ class ItemGroupDef(OE.ODMElement):
     CommentOID = T.OIDRef(required=False)
     Description = T.ODMObject(element_class=Description)
     Class = T.ODMObject(element_class=Class)
-    ItemGroupRef = T.ODMListObject(element_class=ItemGroupRef)
-    ItemRef = T.ODMListObject(element_class=ItemRef)
+    ItemGroupRef = T.ODMListObject(element_class=ItemGroupRef, group="ItemGroupDefGroup")
+    ItemRef = T.ODMListObject(element_class=ItemRef, group="ItemGroupDefGroup")
     Coding = T.ODMListObject(element_class=Coding)
     WorkflowRef = T.ODMObject(element_class=WorkflowRef)
     Origin = T.ODMListObject(element_class=Origin)
@@ -952,7 +1065,8 @@ class StudyEventGroupRef(OE.ODMElement):
     Attributes:
         StudyEventGroupOID (str, required): OID of the referenced
             StudyEventGroupDef.
-        OrderNumber (int): Position of this reference in the sequence.
+        OrderNumber (int): Position of this reference in the sequence (a positive
+            integer).
         Mandatory (str, required): Whether this study event group is
             mandatory ("Yes" or "No").
         CollectionExceptionConditionOID (str): OID of a ConditionDef that,
@@ -961,7 +1075,7 @@ class StudyEventGroupRef(OE.ODMElement):
     """
 
     StudyEventGroupOID = T.OIDRef(required=True)
-    OrderNumber = T.Integer()
+    OrderNumber = T.PositiveInteger()
     Mandatory = T.ValueSetString(required=True)
     CollectionExceptionConditionOID = T.OIDRef()
     Description = T.ODMObject(element_class=Description)
@@ -1069,6 +1183,12 @@ class WorkflowDef(OE.ODMElement):
     A workflow defines the possible paths through study events,
     including transitions, branching, and timing constraints.
 
+    .. versionchanged:: 0.3.0
+       ``Transition`` and ``Branching`` may interleave (the XSD's repeating
+       ``WorkflowTransitionGroupDefinition``). The two lists are views onto one
+       ordered sequence, so an interleaved order survives loading and is written
+       back; read it with ``wf.children("Transition", "Branching")``.
+
     Attributes:
         OID (str, required): Unique identifier.
         Name (str, required): Human-readable name.
@@ -1083,8 +1203,8 @@ class WorkflowDef(OE.ODMElement):
     Name = T.Name(required=True)
     Description = T.ODMObject(element_class=Description)
     WorkflowStart = T.ODMObject(element_class=WorkflowStart, required=True)
-    Transition = T.ODMListObject(element_class=Transition)
-    Branching = T.ODMListObject(element_class=Branching)
+    Transition = T.ODMListObject(element_class=Transition, group="WorkflowTransitionGroupDefinition")
+    Branching = T.ODMListObject(element_class=Branching, group="WorkflowTransitionGroupDefinition")
     WorkflowEnd = T.ODMListObject(element_class=WorkflowEnd, required=True)
 
 
@@ -1094,13 +1214,19 @@ class AbsoluteTimingConstraint(OE.ODMElement):
     Specifies when a study event should occur relative to an absolute
     date/time, with allowed pre- and post-windows.
 
+    .. versionchanged:: 0.3.0
+       ``TimepointTarget`` accepts the XSD's whole union of full and partial
+       dates, times and datetimes. It previously accepted only the
+       dash-placeholder form, rejecting values such as ``2021-01-01``.
+
     Attributes:
         OID (str, required): Unique identifier.
         Name (str, required): Human-readable name.
         StudyEventGroupOID (str): OID of the constrained study event group.
         StudyEventOID (str): OID of the constrained study event.
-        TimepointTarget (str, required): Incomplete datetime target for when
-            the event should occur.
+        TimepointTarget (str, required): Target date, time or datetime for
+            when the event should occur; each may be partial, e.g.
+            ``2021-01-01``, ``2021-01``, ``09:00`` or ``2021-01-01T09:00:00``.
         TimepointPreWindow (str): ISO 8601 duration for the allowable
             window before the target.
         TimepointPostWindow (str): ISO 8601 duration for the allowable
@@ -1112,7 +1238,7 @@ class AbsoluteTimingConstraint(OE.ODMElement):
     Name = T.Name(required=True)
     StudyEventGroupOID = T.OIDRef()
     StudyEventOID = T.OIDRef()
-    TimepointTarget = T.IncompleteDateTimeString(required=True)
+    TimepointTarget = T.TimepointString(required=True)
     TimepointPreWindow = T.DurationDateTimeString()
     TimepointPostWindow = T.DurationDateTimeString()
     Description = T.ODMObject(element_class=Description)
@@ -1700,19 +1826,14 @@ class StudyEventGroupDef(OE.ODMElement):
        relaxed from required to optional to match ``use="optional"`` in the
        XSD's StudyEventGroupDefAttributeDefinition group.
 
-    .. note::
-
-       **Known approximation.** The XSD models the children as a repeating
-       group, ``(StudyEventGroupRef?, StudyEventRef?)`` with
-       ``maxOccurs="unbounded"``, which permits the two to interleave.
-       odmlib has no repeating-group descriptor -- a descriptor maps to one
-       homogeneous list -- so this is approximated with two parallel lists.
-       Serialization emits every StudyEventGroupRef and then every
-       StudyEventRef, which is one valid instance of the XSD group but
-       cannot reproduce an interleaved ordering. Reading is affected too:
-       the loader collects children by tag name, so an interleaved source
-       document loads correctly but re-serializes grouped. Both forms are
-       schema-valid; only the original ordering is lost.
+    .. versionchanged:: 0.3.0
+       The XSD models the children as a repeating group,
+       ``(StudyEventGroupRef?, StudyEventRef?)`` with ``maxOccurs="unbounded"``,
+       which permits the two to interleave. The two lists are now views onto one
+       ordered sequence, so an interleaved order survives loading and is written
+       back; previously every StudyEventGroupRef was written before every
+       StudyEventRef. Read the combined order with
+       ``segd.children("StudyEventGroupRef", "StudyEventRef")``.
 
     Attributes:
         OID (str, required): Unique identifier.
@@ -1733,8 +1854,8 @@ class StudyEventGroupDef(OE.ODMElement):
     EpochOID = T.OIDRef(required=False)
     CommentOID = T.OIDRef(required=False)
     Description = T.ODMObject(element_class=Description)
-    StudyEventGroupRef = T.ODMListObject(element_class=StudyEventGroupRef)
-    StudyEventRef = T.ODMListObject(element_class=StudyEventRef)
+    StudyEventGroupRef = T.ODMListObject(element_class=StudyEventGroupRef, group="StudyEventDefGroup")
+    StudyEventRef = T.ODMListObject(element_class=StudyEventRef, group="StudyEventDefGroup")
     WorkflowRef = T.ODMObject(element_class=WorkflowRef)
     Coding = T.ODMListObject(element_class=Coding)
 
@@ -1805,10 +1926,10 @@ class UserName(OE.ODMElement):
     """The login name (username) used by a User to authenticate.
 
     Attributes:
-        _content (str, required): The login name string.
+        _content (str): The login name string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class Prefix(OE.ODMElement):
@@ -1819,10 +1940,10 @@ class Prefix(OE.ODMElement):
        carried it as a User attribute.
 
     Attributes:
-        _content (str, required): The prefix string.
+        _content (str): The prefix string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class Suffix(OE.ODMElement):
@@ -1833,100 +1954,100 @@ class Suffix(OE.ODMElement):
        carried it as a User attribute.
 
     Attributes:
-        _content (str, required): The suffix string.
+        _content (str): The suffix string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class FullName(OE.ODMElement):
     """The full legal name of a User.
 
     Attributes:
-        _content (str, required): The full name string.
+        _content (str): The full name string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class GivenName(OE.ODMElement):
     """The first (given) name of a User.
 
     Attributes:
-        _content (str, required): The first name string.
+        _content (str): The first name string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class FamilyName(OE.ODMElement):
     """The last (family) name of a User.
 
     Attributes:
-        _content (str, required): The last name string.
+        _content (str): The last name string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class StreetName(OE.ODMElement):
     """A line of a street address for a User's Address.
 
     Attributes:
-        _content (str, required): One street address line.
+        _content (str): One street address line.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class City(OE.ODMElement):
     """The city component of a User's Address.
 
     Attributes:
-        _content (str, required): The city name.
+        _content (str): The city name.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class StateProv(OE.ODMElement):
     """The state or province component of a User's Address.
 
     Attributes:
-        _content (str, required): The state or province name or code.
+        _content (str): The state or province name or code.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class Country(OE.ODMElement):
     """The country component of a User's Address.
 
     Attributes:
-        _content (str, required): ISO 3166-1 alpha-2 country code.
+        _content (str): ISO 3166-1 alpha-2 country code.
     """
 
-    _content = T.ValueSetString(required=True)
+    _content = T.ValueSetString(required=False)
 
 
 class PostalCode(OE.ODMElement):
     """The postal or ZIP code component of a User's Address.
 
     Attributes:
-        _content (str, required): The postal code string.
+        _content (str): The postal code string.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class OtherText(OE.ODMElement):
     """Additional free-form address text not captured by other Address children.
 
     Attributes:
-        _content (str, required): Free-form address text.
+        _content (str): Free-form address text.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class HouseNumber(OE.ODMElement):
@@ -1935,10 +2056,10 @@ class HouseNumber(OE.ODMElement):
     .. versionadded:: 0.2.1
 
     Attributes:
-        _content (str, required): The house number.
+        _content (str): The house number.
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class GeoPosition(OE.ODMElement):
@@ -1980,13 +2101,156 @@ class Address(OE.ODMElement):
 
 
 class LocationRef(OE.ODMElement):
-    """A reference to a Location where a User is associated.
+    """The Location at which an audited change was made or a signature was given.
+
+    Used in AuditRecord and Signature.
+
+    .. versionchanged:: 0.3.0
+       The docstring described the ODM 1.3.2 usage; the element itself is unchanged.
 
     Attributes:
-        LocationOID (str, required): OID of the referenced Location.
+        LocationOID (str, required): OID of the referenced Location in AdminData.
     """
 
     LocationOID = T.OIDRef(required=True)
+
+
+# ---------------------------------------------------------------------------
+# Audit trail, values and queries (ODM-clinicaldata.xsd, ODM-foundation.xsd).
+# Declared before Location, which holds Query elements.
+# ---------------------------------------------------------------------------
+
+class UserRef(OE.ODMElement):
+    """The User who made an audited change or gave a signature.
+
+    Used in AuditRecord and Signature.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        UserOID (str, required): OID of the referenced User in AdminData.
+    """
+
+    UserOID = T.OIDRef(required=True)
+
+
+class DateTimeStamp(OE.ODMElement):
+    """When an audited change was made or a signature was given.
+
+    The XSD types the text as ``xs:dateTime``, so an empty ``<DateTimeStamp/>`` is
+    invalid and ``_content`` is required.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        _content (str, required): An ``xs:dateTime`` value.
+    """
+
+    _content = T.DateTimeString(required=True)
+
+
+class ReasonForChange(OE.ODMElement):
+    """Why an audited value was changed.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        _content (str): The reason, as free text.
+    """
+
+    _content = T.String(required=False)
+
+
+class SourceID(OE.ODMElement):
+    """An identifier for the source of an audited value, such as a source document.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        _content (str): The source identifier, as free text.
+    """
+
+    _content = T.String(required=False)
+
+
+class AuditRecord(OE.ODMElement):
+    """Who changed a piece of clinical data, where, when and why.
+
+    ODM 2.0 places an AuditRecord after the data it audits, with no ``AuditRecords``
+    container, and drops the ODM 1.3.2 ``ID`` attribute.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        EditPoint (str): "Monitoring", "DataManagement" or "DBAudit".
+        UsedMethod (str): "Yes" when the value was imputed or derived by a method.
+            ODM 1.3.2 called this ``UsedImputationMethod``.
+        UserRef (UserRef, required): The User who made the change.
+        LocationRef (LocationRef, required): Where the change was made.
+        DateTimeStamp (DateTimeStamp, required): When the change was made.
+        ReasonForChange (ReasonForChange): Why the value was changed.
+        SourceID (SourceID): The source of the value.
+    """
+
+    EditPoint = T.ValueSetString(required=False)
+    UsedMethod = T.ValueSetString(required=False)
+    UserRef = T.ODMObject(required=True, element_class=UserRef)
+    LocationRef = T.ODMObject(required=True, element_class=LocationRef)
+    DateTimeStamp = T.ODMObject(required=True, element_class=DateTimeStamp)
+    ReasonForChange = T.ODMObject(element_class=ReasonForChange)
+    SourceID = T.ODMObject(element_class=SourceID)
+
+
+class Value(OE.ODMElement):
+    """One value of an ItemData, or the text of a Query.
+
+    ODM 2.0 holds values in Value child elements, not in an ``ItemData/@Value``
+    attribute. An ItemData may carry several, ordered by ``SeqNum``.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        SeqNum (int): Position of this value among the ItemData's values.
+        _content (str): The value, as text (an empty value is schema-valid).
+    """
+
+    SeqNum = T.PositiveInteger(required=False)
+    _content = T.String(required=False)
+
+
+class Query(OE.ODMElement):
+    """A data query raised on a Location or on a piece of clinical data.
+
+    Query OIDs must be unique like any other OID, but nothing references a Query,
+    so :func:`~odmlib.oid_generator.create_oid_checker` never reports one as
+    unreferenced.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        OID (str, required): Unique identifier.
+        Source (str, required): Who raised the query: "System",
+            "Data Management", "Site Monitor", "Coding System" or
+            "Safety Reviewer".
+        Target (str): What the query is about, as free text.
+        Type (str): "Manual" or "System".
+        State (str, required): "Candidate", "Open", "Answered", "Closed",
+            "Cancelled" or "Resolved".
+        LastUpdateDatetime (str, required): ``xs:dateTime`` of the last change.
+        Name (str): A name for the query.
+        Value (Value, required): The query text.
+        AuditRecord (list): The query's history.
+    """
+
+    OID = T.OID(required=True)
+    Source = T.ValueSetString(required=True)
+    Target = T.String(required=False)
+    Type = T.ValueSetString(required=False)
+    State = T.ValueSetString(required=True)
+    LastUpdateDatetime = T.DateTimeString(required=True)
+    Name = T.Name(required=False)
+    Value = T.ODMObject(required=True, element_class=Value)
+    AuditRecord = T.ODMListObject(element_class=AuditRecord)
 
 
 # TODO deprecated
@@ -2126,6 +2390,12 @@ class Location(OE.ODMElement):
             "CRO", "Lab".
         MetaDataVersionRef (list, required): One or more references to the
             metadata versions effective at this location.
+        Address (list): Postal addresses.
+        Telecom (list): Contact points.
+        Query (list): Queries raised on this location.
+
+    .. versionchanged:: 0.3.0
+       Added ``Query``.
     """
 
     OID = T.OID(required=True)
@@ -2136,28 +2406,29 @@ class Location(OE.ODMElement):
     MetaDataVersionRef = T.ODMListObject(required=True, element_class=MetaDataVersionRef)
     Address = T.ODMListObject(element_class=Address)
     Telecom = T.ODMListObject(element_class=Telecom)
+    Query = T.ODMListObject(element_class=Query)
 
 
 class Meaning(OE.ODMElement):
     """A human-readable description of the meaning of an electronic signature.
 
     Attributes:
-        _content (str, required): Text describing what the signature signifies,
+        _content (str): Text describing what the signature signifies,
             e.g. "Approval" or "Author".
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class LegalReason(OE.ODMElement):
     """The legal basis or reason for an electronic signature.
 
     Attributes:
-        _content (str, required): Text describing the legal reason for the
+        _content (str): Text describing the legal reason for the
             signature, e.g. "I approve this document".
     """
 
-    _content = T.String(required=True)
+    _content = T.String(required=False)
 
 
 class SignatureDef(OE.ODMElement):
@@ -2220,6 +2491,452 @@ class Study(OE.ODMElement):
     MetaDataVersion = T.ODMListObject(required=True, element_class=MetaDataVersion)
 
 
+
+# ---------------------------------------------------------------------------
+# Signatures, annotations, ClinicalData, ReferenceData and Association
+# (ODM-clinicaldata.xsd, ODM-referencedata.xsd, ODM-foundation.xsd).
+#
+# Unlike ODM 1.3.2, the data elements put AuditRecord, Signature and Annotation
+# *after* their data children, followed by Query, with no AuditRecords /
+# Signatures / Annotations containers. There is no FormData: StudyEventData holds
+# ItemGroupData directly.
+# ---------------------------------------------------------------------------
+
+class SignatureRef(OE.ODMElement):
+    """The SignatureDef that gives a Signature its meaning.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        SignatureOID (str, required): OID of the SignatureDef in AdminData.
+    """
+
+    SignatureOID = T.OIDRef(required=True)
+
+
+class Signature(OE.ODMElement):
+    """An electronic signature on clinical data: who signed, where, when and why.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        ID (str): An ``xs:ID`` for the signature (optional in ODM 2.0).
+        UserRef (UserRef, required): The User who signed.
+        LocationRef (LocationRef, required): Where the signature was given.
+        SignatureRef (SignatureRef, required): The SignatureDef that applies.
+        DateTimeStamp (DateTimeStamp, required): When the signature was given.
+    """
+
+    ID = T.ID(required=False)
+    UserRef = T.ODMObject(required=True, element_class=UserRef)
+    LocationRef = T.ODMObject(required=True, element_class=LocationRef)
+    SignatureRef = T.ODMObject(required=True, element_class=SignatureRef)
+    DateTimeStamp = T.ODMObject(required=True, element_class=DateTimeStamp)
+
+
+class Comment(OE.ODMElement):
+    """A comment in an Annotation, in one or more languages.
+
+    ODM 2.0 holds the text in TranslatedText children; the ODM 1.3.2 Comment held
+    it as text content.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        SponsorOrSite (str): "Sponsor" or "Site".
+        TranslatedText (list, required): The comment text.
+    """
+
+    SponsorOrSite = T.ValueSetString(required=False)
+    TranslatedText = T.ODMListObject(required=True, element_class=TranslatedText)
+
+
+class FlagValue(OE.ODMElement):
+    """The value of a Flag, drawn from a CodeList.
+
+    The XSD types the text as ``name`` (non-empty), so ``_content`` is required.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        CodeListOID (str, required): The CodeList the value comes from.
+        _content (str, required): The flag value.
+    """
+
+    CodeListOID = T.OIDRef(required=True)
+    _content = T.Name(required=True)
+
+
+class FlagType(OE.ODMElement):
+    """The type of a Flag, drawn from a CodeList.
+
+    The XSD types the text as ``name`` (non-empty), so ``_content`` is required.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        CodeListOID (str, required): The CodeList the type comes from.
+        _content (str, required): The flag type.
+    """
+
+    CodeListOID = T.OIDRef(required=True)
+    _content = T.Name(required=True)
+
+
+class Flag(OE.ODMElement):
+    """A coded flag in an Annotation.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        FlagValue (FlagValue, required): The flag's value.
+        FlagType (FlagType): The flag's type.
+    """
+
+    FlagValue = T.ODMObject(required=True, element_class=FlagValue)
+    FlagType = T.ODMObject(element_class=FlagType)
+
+
+class Annotation(OE.ODMElement):
+    """A comment, codings and flags attached to clinical data or to an Association.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        SeqNum (int, required): Position of this annotation among its siblings.
+        TransactionType (str): "Insert", "Update", "Remove", "Upsert" or "Context".
+        ID (str): An ``xs:ID`` for the annotation.
+        Comment (Comment): The comment text.
+        Coding (list): Codes from external coding systems.
+        Flag (list): Coded flags.
+    """
+
+    SeqNum = T.PositiveInteger(required=True)
+    TransactionType = T.ValueSetString(required=False)
+    ID = T.ID(required=False)
+    Comment = T.ODMObject(element_class=Comment)
+    Coding = T.ODMListObject(element_class=Coding)
+    Flag = T.ODMListObject(element_class=Flag)
+
+
+class InvestigatorRef(OE.ODMElement):
+    """The investigator responsible for a subject.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        UserOID (str, required): OID of the User in AdminData.
+    """
+
+    UserOID = T.OIDRef(required=True)
+
+
+class SiteRef(OE.ODMElement):
+    """The site at which a subject's data was collected.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        LocationOID (str, required): OID of the Location in AdminData.
+    """
+
+    LocationOID = T.OIDRef(required=True)
+
+
+class ItemData(OE.ODMElement):
+    """The collected value or values of one item.
+
+    Values are Value child elements: ODM 2.0 has no ``ItemData/@Value`` attribute
+    and no typed ``ItemData[Type]`` variants. ``IsNull="Yes"`` marks an item with no
+    value.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        ItemOID (str, required): The ItemDef this data is for.
+        TransactionType (str): "Insert", "Update", "Remove", "Upsert" or "Context".
+        IsNull (str): "Yes" when the item has no value.
+        Value (list): The values, ordered by ``SeqNum`` when there are several.
+        AuditRecord (AuditRecord): Who changed the data, where, when and why.
+        Signature (Signature): An electronic signature on the data.
+        Annotation (list): Comments, codings and flags.
+        Query (list): Queries raised on the data.
+    """
+
+    ItemOID = T.OIDRef(required=True)
+    TransactionType = T.ValueSetString(required=False)
+    IsNull = T.ValueSetString(required=False)
+    Value = T.ODMListObject(element_class=Value)
+    AuditRecord = T.ODMObject(element_class=AuditRecord)
+    Signature = T.ODMObject(element_class=Signature)
+    Annotation = T.ODMListObject(element_class=Annotation)
+    Query = T.ODMListObject(element_class=Query)
+
+
+class ItemGroupData(OE.ODMElement):
+    """The data of one item group, which may nest further item groups.
+
+    The XSD lets ``ItemGroupData`` and ``ItemData`` children interleave in any order
+    (the repeating ``ItemGroupDataGroup``). As in ItemGroupDef, the two lists are
+    views onto one ordered sequence: a loaded ItemGroupData keeps its document order,
+    a child appended to either list goes after every existing child, and
+    serialization writes that order. Read the combined sequence with
+    ``igd.children("ItemGroupData", "ItemData")``. ODM 2.0 JSON keeps one array per
+    type, so it does not carry the interleaving.
+
+    Iterating an ItemGroupData, and ``len()``, cover its ItemData only. It is always
+    truthy, so one that holds only nested groups is not mistaken for an empty one.
+    Children appended to its lists are not type-checked, as on every
+    ``ODMListObject`` list.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        ItemGroupOID (str, required): The ItemGroupDef this data is for.
+        ItemGroupRepeatKey (str): Distinguishes repeats of a repeating group.
+        TransactionType (str): "Insert", "Update", "Remove", "Upsert" or "Context".
+        ItemGroupDataSeq (int): Position of the group in a dataset.
+        ItemGroupData (list): Nested item groups.
+        ItemData (list): The group's items.
+        AuditRecord (AuditRecord): Who changed the data, where, when and why.
+        Signature (Signature): An electronic signature on the data.
+        Annotation (list): Comments, codings and flags.
+        Query (list): Queries raised on the data.
+    """
+
+    ItemGroupOID = T.OIDRef(required=True)
+    ItemGroupRepeatKey = T.NonEmptyString(required=False)
+    TransactionType = T.ValueSetString(required=False)
+    ItemGroupDataSeq = T.PositiveInteger(required=False)
+    ItemGroupData = T.ODMListObject(element_class=T.SELF, group="ItemGroupDataGroup")
+    ItemData = T.ODMListObject(element_class=ItemData, group="ItemGroupDataGroup")
+    AuditRecord = T.ODMObject(element_class=AuditRecord)
+    Signature = T.ODMObject(element_class=Signature)
+    Annotation = T.ODMListObject(element_class=Annotation)
+    Query = T.ODMListObject(element_class=Query)
+
+    def __len__(self):
+        return len(self.ItemData)
+
+    def __getitem__(self, position):
+        return self.ItemData[position]
+
+    def __iter__(self):
+        return iter(self.ItemData)
+
+    def __bool__(self):
+        return True
+
+
+class StudyEventData(OE.ODMElement):
+    """The data collected at one study event, as item groups.
+
+    ODM 2.0 has no FormData: a form is an ``ItemGroupDef Type="Form"``, so its data
+    is an ItemGroupData directly under StudyEventData.
+
+    Iterating a StudyEventData, and ``len()``, cover its ItemGroupData. It is always
+    truthy. Children appended to its lists are not type-checked, as on every
+    ``ODMListObject`` list.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        StudyEventOID (str, required): The StudyEventDef this data is for.
+        StudyEventRepeatKey (str): Distinguishes repeats of a repeating event.
+        TransactionType (str): "Insert", "Update", "Remove", "Upsert" or "Context".
+        ItemGroupData (list): The event's item groups.
+        AuditRecord (AuditRecord): Who changed the data, where, when and why.
+        Signature (Signature): An electronic signature on the data.
+        Annotation (list): Comments, codings and flags.
+        Query (list): Queries raised on the data.
+    """
+
+    StudyEventOID = T.OIDRef(required=True)
+    StudyEventRepeatKey = T.NonEmptyString(required=False)
+    TransactionType = T.ValueSetString(required=False)
+    ItemGroupData = T.ODMListObject(element_class=ItemGroupData)
+    AuditRecord = T.ODMObject(element_class=AuditRecord)
+    Signature = T.ODMObject(element_class=Signature)
+    Annotation = T.ODMListObject(element_class=Annotation)
+    Query = T.ODMListObject(element_class=Query)
+
+    def __len__(self):
+        return len(self.ItemGroupData)
+
+    def __getitem__(self, position):
+        return self.ItemGroupData[position]
+
+    def __iter__(self):
+        return iter(self.ItemGroupData)
+
+    def __bool__(self):
+        return True
+
+
+class SubjectData(OE.ODMElement):
+    """The clinical data of one subject.
+
+    Iterating a SubjectData, and ``len()``, cover its StudyEventData. It is always
+    truthy. Children appended to its lists are not type-checked, as on every
+    ``ODMListObject`` list.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        SubjectKey (str, required): Identifies the subject within the study.
+        TransactionType (str): "Insert", "Update", "Remove", "Upsert" or "Context".
+        InvestigatorRef (InvestigatorRef): The responsible investigator.
+        SiteRef (SiteRef): The subject's site.
+        StudyEventData (list): The subject's study events.
+        AuditRecord (AuditRecord): Who changed the data, where, when and why.
+        Signature (Signature): An electronic signature on the data.
+        Annotation (list): Comments, codings and flags.
+        Query (list): Queries raised on the data.
+    """
+
+    SubjectKey = T.NonEmptyString(required=True)
+    TransactionType = T.ValueSetString(required=False)
+    InvestigatorRef = T.ODMObject(element_class=InvestigatorRef)
+    SiteRef = T.ODMObject(element_class=SiteRef)
+    StudyEventData = T.ODMListObject(element_class=StudyEventData)
+    AuditRecord = T.ODMObject(element_class=AuditRecord)
+    Signature = T.ODMObject(element_class=Signature)
+    Annotation = T.ODMListObject(element_class=Annotation)
+    Query = T.ODMListObject(element_class=Query)
+
+    def __len__(self):
+        return len(self.StudyEventData)
+
+    def __getitem__(self, position):
+        return self.StudyEventData[position]
+
+    def __iter__(self):
+        return iter(self.StudyEventData)
+
+    def __bool__(self):
+        return True
+
+
+class ClinicalData(OE.ODMElement):
+    """The clinical data for one study and MetaDataVersion.
+
+    Holds subject data, and item groups that belong to no subject (for example, data
+    about a site). Iterating a ClinicalData, and ``len()``, cover its SubjectData.
+    It is always truthy, so one that holds only top-level ItemGroupData is not
+    mistaken for an empty one. Children appended to its lists are not type-checked,
+    as on every ``ODMListObject`` list.
+
+    Load one with :meth:`odmlib.loader.ODMLoader.ClinicalData`.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        StudyOID (str, required): The Study the data belongs to.
+        MetaDataVersionOID (str, required): The MetaDataVersion that defines it.
+        SubjectData (list): Data per subject.
+        ItemGroupData (list): Item groups that belong to no subject.
+        AuditRecord (AuditRecord): Who changed the data, where, when and why.
+        Signature (Signature): An electronic signature on the data.
+        Annotation (list): Comments, codings and flags.
+        Query (list): Queries raised on the data.
+    """
+
+    StudyOID = T.OIDRef(required=True)
+    MetaDataVersionOID = T.OIDRef(required=True)
+    SubjectData = T.ODMListObject(element_class=SubjectData)
+    ItemGroupData = T.ODMListObject(element_class=ItemGroupData)
+    AuditRecord = T.ODMObject(element_class=AuditRecord)
+    Signature = T.ODMObject(element_class=Signature)
+    Annotation = T.ODMListObject(element_class=Annotation)
+    Query = T.ODMListObject(element_class=Query)
+
+    def __len__(self):
+        return len(self.SubjectData)
+
+    def __getitem__(self, position):
+        return self.SubjectData[position]
+
+    def __iter__(self):
+        return iter(self.SubjectData)
+
+    def __bool__(self):
+        return True
+
+
+class ReferenceData(OE.ODMElement):
+    """Reference data (for example, laboratory normal ranges) for a study.
+
+    Its item groups are not tied to a subject. Load one with
+    :meth:`odmlib.loader.ODMLoader.ReferenceData`.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        StudyOID (str, required): The Study the data belongs to.
+        MetaDataVersionOID (str, required): The MetaDataVersion that defines it.
+        ItemGroupData (list): The reference data, as item groups.
+        AuditRecord (AuditRecord): Who changed the data, where, when and why.
+        Signature (Signature): An electronic signature on the data.
+        Annotation (list): Comments, codings and flags.
+    """
+
+    StudyOID = T.OIDRef(required=True)
+    MetaDataVersionOID = T.OIDRef(required=True)
+    ItemGroupData = T.ODMListObject(element_class=ItemGroupData)
+    AuditRecord = T.ODMObject(element_class=AuditRecord)
+    Signature = T.ODMObject(element_class=Signature)
+    Annotation = T.ODMListObject(element_class=Annotation)
+
+
+class KeySet(OE.ODMElement):
+    """Identifies one piece of data, at any level, for an Association.
+
+    ODM 2.0 drops the ODM 1.3.2 ``FormOID``/``FormRepeatKey`` attributes and adds
+    ``MetaDataVersionOID``.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        StudyOID (str, required): The Study.
+        SubjectKey (str): The subject.
+        MetaDataVersionOID (str): The MetaDataVersion.
+        StudyEventOID (str): The StudyEventDef.
+        StudyEventRepeatKey (str): The repeat of the study event.
+        ItemGroupOID (str): The ItemGroupDef.
+        ItemGroupRepeatKey (str): The repeat of the item group.
+        ItemOID (str): The ItemDef.
+    """
+
+    StudyOID = T.OIDRef(required=True)
+    SubjectKey = T.NonEmptyString(required=False)
+    MetaDataVersionOID = T.OIDRef(required=False)
+    StudyEventOID = T.OIDRef(required=False)
+    StudyEventRepeatKey = T.NonEmptyString(required=False)
+    ItemGroupOID = T.OIDRef(required=False)
+    ItemGroupRepeatKey = T.NonEmptyString(required=False)
+    ItemOID = T.OIDRef(required=False)
+
+
+class Association(OE.ODMElement):
+    """An Annotation that links two pieces of data, each identified by a KeySet.
+
+    The XSD requires exactly two KeySets. odmlib holds them in one list and does not
+    enforce the count.
+
+    .. versionadded:: 0.3.0
+
+    Attributes:
+        StudyOID (str, required): The Study.
+        MetaDataVersionOID (str, required): The MetaDataVersion.
+        KeySet (list, required): The two linked pieces of data.
+        Annotation (Annotation, required): What links them.
+    """
+
+    StudyOID = T.OIDRef(required=True)
+    MetaDataVersionOID = T.OIDRef(required=True)
+    KeySet = T.ODMListObject(required=True, element_class=KeySet)
+    Annotation = T.ODMObject(required=True, element_class=Annotation)
+
 class ODM(OE.ODMElement):
     """The root element of an ODM 2.0 document.
 
@@ -2245,9 +2962,20 @@ class ODM(OE.ODMElement):
         SourceSystem (str): Name of the software system that generated the
             file.
         SourceSystemVersion (str): Version of the source system.
+        schemaLocation (str): The ``xsi:schemaLocation`` hint, written with the
+            ``xs`` prefix as in the other ODM-family models. Other ``xsi:*``
+            attributes in a source document are ignored on load.
         Description (Description): Human-readable description of the file.
         Study (list): One or more Study elements.
-        AdminData: Administrative data for the study.
+        AdminData (list): Administrative data for the study.
+        ReferenceData (list): Reference data, such as laboratory normal ranges.
+        ClinicalData (list): Clinical data, per study and MetaDataVersion.
+        Association (list): Annotations linking two pieces of data.
+
+    .. versionchanged:: 0.3.0
+       Added ``schemaLocation``. A document carrying ``xsi:schemaLocation``
+       previously failed to load. Added ``ReferenceData``, ``ClinicalData`` and
+       ``Association``, which were dropped on load before.
     """
     FileType = T.ValueSetString(required=True)
     Granularity = T.ValueSetString(required=False)
@@ -2260,9 +2988,10 @@ class ODM(OE.ODMElement):
     Originator = T.String(required=False)
     SourceSystem = T.String(required=False)
     SourceSystemVersion = T.String(required=False)
+    schemaLocation = T.String(required=False, namespace="xs")
     Description = T.ODMObject(required=False, element_class=Description)
     Study = T.ODMListObject(required=False, element_class=Study)
     AdminData = T.ODMListObject(required=False, element_class=AdminData)
-    # ReferenceData = T.ODMListObject(element_class=ReferenceData)
-    # ClinicalData = T.ODMListObject(element_class=ClinicalData)
-    # Association = T.ODMListObject(element_class=Association)
+    ReferenceData = T.ODMListObject(required=False, element_class=ReferenceData)
+    ClinicalData = T.ODMListObject(required=False, element_class=ClinicalData)
+    Association = T.ODMListObject(required=False, element_class=Association)

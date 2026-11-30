@@ -1,18 +1,37 @@
 """
 odmlib exception hierarchy.
 
-All odmlib-specific exceptions inherit from OdmlibError, which itself
-inherits from Exception. During the v0.2.x transition period, validation
-and type exceptions also inherit from ValueError/TypeError respectively
-so that existing except clauses continue to work.
+Every odmlib exception inherits from :class:`OdmlibError`, which inherits
+from ``Exception`` and nothing else. Catch ``OdmlibError`` for any odmlib
+failure, or a subclass for one kind::
 
-Deprecation schedule:
-    v0.2.x: New exceptions dual-inherit from ValueError/TypeError.
-            All existing ``except ValueError`` and ``except TypeError``
-            clauses continue to work unchanged.
-    v0.3.0: Remove the ValueError/TypeError base classes.
-            Update ``except ValueError`` → ``except OdmlibValidationError``
-            and ``except TypeError`` → ``except OdmlibTypeError``.
+    OdmlibError
+    ├── OdmlibValidationError
+    │   ├── OdmlibRequiredAttributeError
+    │   ├── OdmlibOIDError
+    │   ├── OdmlibConformanceError
+    │   ├── OdmlibElementOrderError
+    │   ├── OdmlibErrorLimitError
+    │   ├── OdmlibSchemaValidationError
+    │   └── OdmlibBusinessRuleError
+    ├── OdmlibTypeError
+    ├── OdmlibParsingError
+    │   └── OdmlibLoaderStateError
+    ├── OdmlibSerializationError
+    └── OdmlibNamespaceError
+
+    OdmlibWarning
+    ├── OdmlibDeprecationWarning
+    ├── OdmlibInteroperabilityWarning
+    └── OdmlibBusinessRuleWarning
+
+.. versionchanged:: 0.3.0
+    ``OdmlibValidationError``, ``OdmlibLoaderStateError`` and
+    ``OdmlibNamespaceError`` no longer inherit from ``ValueError``, and
+    ``OdmlibTypeError`` no longer inherits from ``TypeError``. In 0.2.x they
+    did, so that existing ``except`` clauses kept working. Replace
+    ``except ValueError`` with ``except OdmlibValidationError`` (or the
+    specific class) and ``except TypeError`` with ``except OdmlibTypeError``.
 """
 import contextlib
 import warnings
@@ -37,10 +56,10 @@ class _ErrorLimitReached(Exception):
 
 
 # ---------------------------------------------------------------------------
-# Validation errors (currently raised as ValueError)
+# Validation errors
 # ---------------------------------------------------------------------------
 
-class OdmlibValidationError(OdmlibError, ValueError):
+class OdmlibValidationError(OdmlibError):
     """Raised when an element fails conformance, OID, or schema validation.
 
     Attributes:
@@ -198,11 +217,38 @@ class OdmlibSchemaValidationError(OdmlibValidationError):
         Exception.__init__(self, wrapped_exception)
 
 
+class OdmlibBusinessRuleError(OdmlibValidationError):
+    """A business rule failed (see :mod:`odmlib.business_rules`).
+
+    Raised by :meth:`~odmlib.odm_element.ODMElement.verify_business_rules` and
+    collected by :meth:`~odmlib.odm_element.ODMElement.validate` when it is given a
+    ``rule_checker``.
+
+    Attributes:
+        rule_id: The rule's identifier, e.g. ``"ODM20-M02"``.
+        citation: Where the rule comes from.
+        severity: The finding's severity. ``"warning"`` when a warning was promoted
+            by ``warnings_as_errors``; ``"error"`` otherwise.
+
+    .. versionadded:: 0.3.0
+    """
+
+    def __init__(self, message, *, rule_id=None, citation=None, severity="error", **kwargs):
+        self.rule_id = rule_id
+        self.citation = citation
+        self.severity = severity
+        super().__init__(f"{rule_id}: {message}" if rule_id else message, **kwargs)
+
+    def _format(self):
+        text = super()._format()
+        return f"{text}\n  Source: {self.citation}" if self.citation else text
+
+
 # ---------------------------------------------------------------------------
-# Type errors (currently raised as TypeError)
+# Type errors
 # ---------------------------------------------------------------------------
 
-class OdmlibTypeError(OdmlibError, TypeError):
+class OdmlibTypeError(OdmlibError):
     """Raised when a value has the wrong type for an attribute.
 
     Attributes:
@@ -250,12 +296,8 @@ class OdmlibParsingError(OdmlibError):
         super().__init__("\n".join(parts))
 
 
-class OdmlibLoaderStateError(OdmlibParsingError, ValueError):
-    """Raised when a loader method is called before the document is opened.
-
-    Also inherits from ValueError for backward compatibility with code that
-    catches ValueError from loader calls.
-    """
+class OdmlibLoaderStateError(OdmlibParsingError):
+    """Raised when a loader method is called before the document is opened."""
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +312,7 @@ class OdmlibSerializationError(OdmlibError):
 # Namespace errors
 # ---------------------------------------------------------------------------
 
-class OdmlibNamespaceError(OdmlibError, ValueError):
+class OdmlibNamespaceError(OdmlibError):
     """Raised for namespace registration or lookup failures."""
 
     def __init__(self, message, *, hint=None):
@@ -296,6 +338,32 @@ class OdmlibDeprecationWarning(OdmlibWarning, DeprecationWarning):
 
 class OdmlibInteroperabilityWarning(OdmlibWarning):
     """Issued for constructs that are valid but may cause interoperability issues."""
+
+
+class OdmlibBusinessRuleWarning(OdmlibWarning):
+    """A business rule with severity ``"warning"`` found a problem.
+
+    Issued by :meth:`~odmlib.odm_element.ODMElement.verify_business_rules` and by
+    :meth:`~odmlib.odm_element.ODMElement.validate` (both modes). Carries the same
+    attributes as :class:`OdmlibBusinessRuleError`, plus ``element_path`` and
+    ``element_type``.
+
+    .. versionadded:: 0.3.0
+    """
+
+    def __init__(self, message, *, rule_id=None, citation=None, severity="warning",
+                 element_path=None, element_type=None):
+        self.rule_id = rule_id
+        self.citation = citation
+        self.severity = severity
+        self.element_path = element_path
+        self.element_type = element_type
+        parts = [f"{rule_id}: {message}" if rule_id else message]
+        if element_path:
+            parts.append(f"  Context: {element_path}")
+        if citation:
+            parts.append(f"  Source: {citation}")
+        super().__init__("\n".join(parts))
 
 
 # ---------------------------------------------------------------------------

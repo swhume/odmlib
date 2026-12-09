@@ -50,14 +50,14 @@ class TestOpenOdmXML(TestCase):
         """open_odm() does NOT save if an exception escapes the with block."""
         out_path = os.path.join(self.tmpdir, "should_not_exist.xml")
         with self.assertRaises(ValueError):
-            with open_odm(CDASH_XML, output_file=out_path) as odm:
+            with open_odm(CDASH_XML, output_file=out_path):
                 raise ValueError("intentional test error")
         self.assertFalse(os.path.exists(out_path))
 
     def test_open_odm_exception_is_propagated(self):
         """open_odm() does not suppress exceptions."""
         with self.assertRaises(RuntimeError):
-            with open_odm(CDASH_XML) as odm:
+            with open_odm(CDASH_XML):
                 raise RuntimeError("test error")
 
     def test_open_odm_modifies_and_saves(self):
@@ -120,7 +120,7 @@ class TestOpenOdmJSON(TestCase):
     def test_open_odm_json_writes_on_clean_exit(self):
         """open_odm() saves JSON to output_file on clean exit."""
         out_path = os.path.join(self.tmpdir, "output.json")
-        with open_odm(CDASH_JSON, output_file=out_path) as odm:
+        with open_odm(CDASH_JSON, output_file=out_path):
             pass  # no modifications
         self.assertTrue(os.path.exists(out_path))
         with open(out_path) as fh:
@@ -131,7 +131,7 @@ class TestOpenOdmJSON(TestCase):
         """open_odm() does NOT save JSON if an exception escapes."""
         out_path = os.path.join(self.tmpdir, "should_not_exist.json")
         with self.assertRaises(ValueError):
-            with open_odm(CDASH_JSON, output_file=out_path) as odm:
+            with open_odm(CDASH_JSON, output_file=out_path):
                 raise ValueError("test error")
         self.assertFalse(os.path.exists(out_path))
 
@@ -155,7 +155,7 @@ class TestOpenDefine(TestCase):
     def test_open_define_writes_on_clean_exit(self):
         """open_define() saves to output_file on clean exit."""
         out_path = os.path.join(self.tmpdir, "define_out.xml")
-        with open_define(DEFINE_21_XML, output_file=out_path) as define:
+        with open_define(DEFINE_21_XML, output_file=out_path):
             pass
         self.assertTrue(os.path.exists(out_path))
         self.assertGreater(os.path.getsize(out_path), 0)
@@ -164,7 +164,7 @@ class TestOpenDefine(TestCase):
         """open_define() does NOT save if an exception escapes."""
         out_path = os.path.join(self.tmpdir, "no_output.xml")
         with self.assertRaises(RuntimeError):
-            with open_define(DEFINE_21_XML, output_file=out_path) as define:
+            with open_define(DEFINE_21_XML, output_file=out_path):
                 raise RuntimeError("test error")
         self.assertFalse(os.path.exists(out_path))
 

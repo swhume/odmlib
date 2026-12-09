@@ -18,7 +18,7 @@ from __future__ import annotations
 import gzip
 import json
 import zlib
-from typing import Any, Optional, List
+from typing import Any
 
 import odmlib.odm_element as OE
 import odmlib.typed as T

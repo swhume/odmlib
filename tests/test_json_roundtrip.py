@@ -24,7 +24,6 @@ library bug, to be fixed in the library, never normalized away. Leg A applies no
 reordering, so it also protects the order of interleaved children. Every leg resets the
 namespace registry first, so no leg can pass on namespaces an earlier load left behind.
 """
-import os
 import re
 import tempfile
 import xml.etree.ElementTree as ET

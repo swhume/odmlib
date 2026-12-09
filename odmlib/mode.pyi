@@ -1,6 +1,6 @@
 from contextvars import Token
 from contextlib import contextmanager
-from enum import Flag, auto
+from enum import Flag
 from typing import Generator
 
 class ValidationMode(Flag):

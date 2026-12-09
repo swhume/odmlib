@@ -23,7 +23,6 @@ from hypothesis import given, strategies as st, assume, settings, HealthCheck  #
 
 import odmlib.odm_1_3_2.model as ODM  # noqa: E402
 from odmlib.exceptions import OdmlibTypeError, OdmlibValidationError  # noqa: E402
-import odmlib.ns_registry as NS  # noqa: E402
 
 
 # ---------------------------------------------------------------------------

@@ -35,7 +35,7 @@ class TestODMValidator(TestCase):
                                    'defineV21-SEND-class.xml')
         try:
             self.validator.validate_file(define_file)
-        except xmlschema.validators.exceptions.XMLSchemaValidatorError as ex:
+        except xmlschema.validators.exceptions.XMLSchemaValidatorError:
             self.fail("Expected to pass validation with SEND class STUDY REFERENCE")
         else:
             self.assertTrue(True)

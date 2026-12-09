@@ -146,7 +146,7 @@ class TestPermissiveRequired(unittest.TestCase):
         import odmlib.odm_1_3_2.model as ODM
         # MeasurementUnit has required Symbol (ODMObject)
         with permissive(ValidationMode.SKIP_REQUIRED):
-            mu = ODM.MeasurementUnit(OID="MU.1", Name="kg")
+            ODM.MeasurementUnit(OID="MU.1", Name="kg")
             # Should not raise — Symbol is required but skipped
 
 
@@ -515,14 +515,14 @@ class TestPermissiveContextManagers(unittest.TestCase):
     def test_open_odm_mode_restored_on_exit(self):
         from odmlib.context import open_odm
         with open_odm(self.SIMPLE_XML, output_file=os.devnull,
-                      permissive=True) as odm:
+                      permissive=True):
             pass
         self.assertEqual(get_mode(), ValidationMode.STRICT)
 
     def test_open_odm_custom_mode(self):
         from odmlib.context import open_odm
         with open_odm(self.SIMPLE_XML, output_file=os.devnull,
-                      permissive=ValidationMode.SKIP_REQUIRED) as odm:
+                      permissive=ValidationMode.SKIP_REQUIRED):
             self.assertEqual(get_mode(), ValidationMode.SKIP_REQUIRED)
         self.assertEqual(get_mode(), ValidationMode.STRICT)
 
@@ -530,13 +530,13 @@ class TestPermissiveContextManagers(unittest.TestCase):
         from odmlib.context import open_odm
         with self.assertRaises(ValueError):
             with open_odm(self.SIMPLE_XML, output_file=os.devnull,
-                          permissive=True) as odm:
+                          permissive=True):
                 raise ValueError("test")
         self.assertEqual(get_mode(), ValidationMode.STRICT)
 
     def test_open_odm_default_is_strict(self):
         from odmlib.context import open_odm
-        with open_odm(self.SIMPLE_XML, output_file=os.devnull) as odm:
+        with open_odm(self.SIMPLE_XML, output_file=os.devnull):
             self.assertEqual(get_mode(), ValidationMode.STRICT)
 
     def test_open_define_permissive_true(self):

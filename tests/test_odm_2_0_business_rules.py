@@ -519,7 +519,9 @@ class TestEngine(_ODM20):
                 self.assertTrue(callable(rule.check))
 
     def test_rule_definitions_are_validated(self):
-        check = (lambda elem, ctx: ())
+        def check(elem, ctx):
+            return ()
+
         with self.assertRaises(OdmlibTypeError):
             Rule("X-1", "ItemData", "fatal", "summary", "citation", check)
         with self.assertRaises(OdmlibTypeError):

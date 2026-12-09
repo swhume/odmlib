@@ -1,4 +1,6 @@
-import odmlib.odm_1_3_2.model as ODM
+# Imported for its side effect: loading the ODM 1.3.2 model registers its namespaces.
+# The old `as ODM` alias was never used, and the ODM class below shadowed it.
+import odmlib.odm_1_3_2.model  # noqa: F401
 import odmlib.odm_element as OE
 import odmlib.typed as T
 import odmlib.ns_registry as NS

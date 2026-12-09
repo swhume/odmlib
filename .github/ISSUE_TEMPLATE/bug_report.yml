@@ -1,0 +1,74 @@
+name: Bug report
+description: Report a bug in the odmlib library.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this.
+
+        - **Security vulnerability?** Don't open a public issue. Report it privately, as
+          [SECURITY.md](https://github.com/swhume/odmlib/blob/master/SECURITY.md) describes.
+        - **Claude generated wrong odmlib code?** Use the "Claude generated incorrect odmlib
+          code" template instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: A clear description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: >-
+        A minimal code snippet, and the smallest document that shows the problem, if one is
+        involved. Remove anything confidential from study metadata or data before posting.
+      render: python
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: The behavior you expected, and why (for example, what the standard or XSD says).
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Traceback or output
+      description: The full traceback, validation errors, or the wrong output.
+      render: shell
+    validations:
+      required: false
+
+  - type: input
+    id: odmlib-version
+    attributes:
+      label: odmlib version
+      description: 'Output of: python -c "import odmlib; print(odmlib.__version__)"'
+      placeholder: "0.2.1"
+    validations:
+      required: true
+
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version and operating system
+      placeholder: "Python 3.12, Ubuntu 24.04"
+    validations:
+      required: true
+
+  - type: textarea
+    id: standards
+    attributes:
+      label: Standard(s) involved
+      description: e.g. ODM 1.3.2, ODM 2.0, Define-XML 2.1, Dataset-JSON 1.1, ARM 1.0, CT-XML.
+    validations:
+      required: false

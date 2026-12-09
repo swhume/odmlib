@@ -25,7 +25,7 @@ import odmlib.loader as LD
 import odmlib.ns_registry as NS
 import odmlib.odm_2_0.model as ODM2
 import odmlib.odm_loader as OL
-from odmlib.exceptions import (OdmlibOIDError, OdmlibSerializationError, OdmlibTypeError,
+from odmlib.exceptions import (OdmlibOIDError, OdmlibSerializationError,
                                OdmlibValidationError, OdmlibWarning)
 from odmlib.mode import permissive, ValidationMode
 from odmlib.odm_parser import ODMSchemaValidator

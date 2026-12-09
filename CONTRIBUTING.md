@@ -104,10 +104,13 @@ The following typically do **not** qualify for inclusion in `CONTRIBUTORS.md`:
 ## Getting Started
 
 1. Fork the repository
-2. Create a feature branch
+2. Create a feature branch from `develop`
 3. Make your changes
 4. Add or update tests where appropriate
-5. Open a pull request
+5. Open a pull request against `develop`
+
+`develop` collects work between releases. `master` holds released code, and is updated from
+`develop` for each release.
 
 ---
 
@@ -146,6 +149,17 @@ odmlib uses a governance model with two key roles:
 * Write clear, readable Python code
 * Prefer explicitness over cleverness
 * Maintain backward compatibility unless explicitly discussed
+* Pass the lint and type checks that CI runs on every pull request
+
+```bash
+pip install -e ".[dev]"
+ruff check odmlib tests scripts     # lint: must report no findings
+python scripts/mypy_baseline.py     # types: fails only on mypy errors not in the baseline
+```
+
+CI pins the ruff and mypy versions (see `.github/workflows/ci.yml`); install the same versions
+to match its results. ruff is used for linting only, so please don't reformat code with
+`ruff format` or another formatter.
 
 ---
 
@@ -155,6 +169,18 @@ odmlib uses a governance model with two key roles:
 * Ensure existing tests pass
 * Include edge cases when relevant
 * Prefer realistic data scenarios where possible
+
+---
+
+## Building the Package
+
+```bash
+pip install build
+python -m build     # writes the sdist and wheel to dist/
+```
+
+You don't need to build the package to contribute. Releases are built and published to PyPI by
+GitHub Actions (`.github/workflows/publish.yml`) when a GitHub release is published.
 
 ---
 
@@ -181,6 +207,7 @@ If you would like your name added, updated, or removed, please open an issue or 
 
 * Use GitHub Issues for bugs and feature requests
 * Use Pull Requests for proposed changes
+* Report security vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md)
 * Be respectful and constructive in all discussions
 
 ---

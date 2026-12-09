@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 venv/
+.venv/
 *.egg-info/
 docs/build/
 odmlib/build/
@@ -12,6 +13,12 @@ build/
 
 # Claude Code (local)
 .claude/*.json
+
+# Local credentials and secrets
+.env
+.env.*
+.pypirc
+*.pem
 
 # Test / coverage artifacts
 .hypothesis/

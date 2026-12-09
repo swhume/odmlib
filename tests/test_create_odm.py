@@ -3,9 +3,6 @@ import tempfile
 import unittest
 import odmlib.odm_1_3_2.model as ODM
 import datetime
-import odmlib.odm_parser as ODM_PARSER
-import xml.etree.ElementTree as ET
-import odmlib.ns_registry as NS
 import odmlib.odm_loader as OL
 import odmlib.loader as LD
 

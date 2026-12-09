@@ -165,7 +165,7 @@ class TestItemGroupDef(TestCase):
         set some ItemGroupDef element attributes using test data
         :return: dictionary with ItemGroupDef attribute information
         """
-        return {"OID": "IG.VS", "Name": "VS", "Repeating": "Yes", "Domain": "VS", "Name": "VS", "SASDatasetName": "VS",
+        return {"OID": "IG.VS", "Name": "VS", "Repeating": "Yes", "Domain": "VS", "SASDatasetName": "VS",
                 "IsReferenceData": "No", "Purpose": "Tabulation", "Class": "FINDINGS", "ArchiveLocationID": "LF.VS",
                 "Structure": "One record per vital sign measurement per visit per subject"}
 

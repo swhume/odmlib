@@ -45,7 +45,7 @@ class TestInsertItem(unittest.TestCase):
         self.assertIsNone(itd.Comment)
         itd_json = itd.to_json()
         self.assertNotIn("Comment", itd_json)
-        odm_json = root.to_json()
+        root.to_json()
 
     def add_study(self, mdv):
         study_name = ODM.StudyName(_content="ODM XML Test Study Name")

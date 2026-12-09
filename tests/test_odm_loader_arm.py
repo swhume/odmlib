@@ -3,7 +3,6 @@ import odmlib.arm_loader as ARM
 import odmlib.loader as LD
 import odmlib.ns_registry as NS
 import os
-import json
 import tempfile
 from odmlib.exceptions import OdmlibTypeError
 
@@ -31,7 +30,7 @@ class TestODMLoader(TestCase):
 
     def test_unknown_loader(self):
         with self.assertRaises(OdmlibTypeError):
-            loader = LD.ODMLoader(self.test_mdv_find_by_OID())
+            LD.ODMLoader(self.test_mdv_find_by_OID())
 
     def test_open_odm_document(self):
         root = self.loader.open_odm_document(self.odm_file)
@@ -40,17 +39,17 @@ class TestODMLoader(TestCase):
         self.assertEqual("www.cdisc.org/CDISC-Sample/ADaM/1/Define-XML_2.1.0", root.attrib["FileOID"])
 
     def test_load_odm(self):
-        root = self.loader.open_odm_document(self.odm_file)
+        self.loader.open_odm_document(self.odm_file)
         odm = self.loader.load_odm()
         self.assertEqual("www.cdisc.org/CDISC-Sample/ADaM/1/Define-XML_2.1.0", odm.FileOID)
 
     def test_load_missing(self):
-        root = self.loader.open_odm_document(self.odm_file)
+        self.loader.open_odm_document(self.odm_file)
         with self.assertRaises(AttributeError):
-            odm = self.loader.load_standard()
+            self.loader.load_standard()
 
     def test_load_study(self):
-        root = self.loader.open_odm_document(self.odm_file)
+        self.loader.open_odm_document(self.odm_file)
         study = self.loader.load_study()
         self.assertEqual("STDY.www.cdisc.org/CDISC-Sample/ADaM", study.OID)
 

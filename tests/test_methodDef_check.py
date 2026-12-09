@@ -13,12 +13,12 @@ class TestMethodDefCheck(TestCase):
     def test_no_description(self):
         tt = ODM.TranslatedText(lang="en", _content="hello, world")
         validator = METADATA.MetadataSchema()
-        results = tt.verify_conformance(validator)
+        tt.verify_conformance(validator)
 
         self.methoddef.FormalExpression = [ODM.FormalExpression(Context="Python 3.7", _content="print('hello world')")]
         self.assertEqual(self.methoddef.FormalExpression[0]._content, "print('hello world')")
         with self.assertRaises(OdmlibConformanceError):
-            results = self.methoddef.verify_conformance(validator)
+            self.methoddef.verify_conformance(validator)
 
     def test_add_description(self):
         tt1 = ODM.TranslatedText(_content="Age at Screening Date (Screening Date - Birth date)", lang="en")

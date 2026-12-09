@@ -180,8 +180,7 @@ def dataset_json_to_dataset_xml(
     )
     odm.ClinicalData = clinical
 
-    col_names = dataset_json.column_names
-    col_oids = [col.itemOID for col in dataset_json.columns]
+    col_oids =[col.itemOID for col in dataset_json.columns]
     rows = dataset_json.rows if dataset_json.rows else []
 
     for seq, row in enumerate(rows, start=1):

@@ -97,7 +97,7 @@ class TestCheckODM(TestCase):
         self.assertTrue(is_valid)
 
     def test_ItemGroupDef(self):
-        attrs = {"OID": "IG.VS", "Name": "VS", "Repeating": "Yes", "Domain": "VS", "Name": "VS", "SASDatasetName": "VS",
+        attrs = {"OID": "IG.VS", "Name": "VS", "Repeating": "Yes", "Domain": "VS", "SASDatasetName": "VS",
                 "IsReferenceData": "No", "Purpose": "Tabulation"}
         igd = ODM.ItemGroupDef(**attrs)
         tt = ODM.TranslatedText(_content="this is the first test description", lang="en")

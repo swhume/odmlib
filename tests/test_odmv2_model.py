@@ -1,10 +1,7 @@
 import unittest
 import os
-import odmlib.odm_2_0.model as ODM
-import datetime
 from odmlib import odm_loader as OL, loader as LO
 import odmlib.ns_registry as NS
-import odmlib.odm_parser as P
 
 
 class TestOdmV2Model(unittest.TestCase):

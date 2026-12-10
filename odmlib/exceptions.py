@@ -34,7 +34,6 @@ failure, or a subclass for one kind::
     specific class) and ``except TypeError`` with ``except OdmlibTypeError``.
 """
 import contextlib
-import warnings
 
 
 # ---------------------------------------------------------------------------

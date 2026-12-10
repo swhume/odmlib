@@ -1,0 +1,26 @@
+# Version updates. Security updates are enabled separately in the repository settings
+# and always target the default branch; these version-update PRs target develop,
+# where work lands before a release.
+version: 2
+updates:
+  # Keeps the commit-SHA pins in .github/workflows/ current.
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # pyproject.toml and requirements.txt declare lower bounds only (">="), so a newer
+  # release already satisfies them; raise a bound only when a release requires it.
+  - package-ecosystem: pip
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    versioning-strategy: increase-if-necessary
+    groups:
+      python-dependencies:
+        patterns: ["*"]

@@ -23,10 +23,10 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -61,27 +61,49 @@ jobs:
 
       - name: Upload coverage
         if: matrix.python-version == '3.12' && matrix.os == 'ubuntu-latest'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-report
           path: coverage.xml
 
-  # Type checking does not gate merges yet. odmlib has known mypy errors (128 in
-  # 20 files when this job was added), listed in scripts/mypy_baseline.txt; the
-  # job fails only on an error that is not in that list. After fixing errors,
+  # Lint with ruff, using the error-class rules in [tool.ruff.lint] in pyproject.toml.
+  # Must pass with zero findings. ruff is pinned, like mypy, so a new release cannot
+  # fail CI on unchanged code. Lint only: the project does not use `ruff format`.
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: |
+          python -m pip install --upgrade pip
+          pip install "ruff==0.17.6"
+
+      - name: Run ruff
+        run: ruff check --output-format=github odmlib tests scripts
+
+  # Type checking fails the build on any *new* mypy error. odmlib has known errors
+  # (128 in 20 files when this job was added), listed in scripts/mypy_baseline.txt;
+  # the job fails only on an error that is not in that list. After fixing errors,
   # shrink the list with `python scripts/mypy_baseline.py --update`. mypy is
   # pinned because another release can report a different error set. Uses
   # [tool.mypy] from pyproject.toml.
   mypy:
-    name: mypy (non-blocking)
+    name: mypy (baseline)
     runs-on: ubuntu-latest
-    continue-on-error: true
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
@@ -105,10 +127,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 

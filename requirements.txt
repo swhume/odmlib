@@ -11,4 +11,5 @@ hypothesis>=6.0
 sphinx>=5.0
 sphinx-rtd-theme>=1.0
 mypy>=1.0
+ruff>=0.17
 pandas>=1.5

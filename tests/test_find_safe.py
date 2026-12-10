@@ -29,11 +29,11 @@ class TestFindSafe(TestCase):
                                  Question=q)
 
         tt2 = ODM.TranslatedText(_content="Sex", lang="en")
-        q2 = ODM.Question(TranslatedText=[tt2])
+        ODM.Question(TranslatedText=[tt2])
         self.item2 = ODM.ItemDef(OID="IT.SEX", Name="Sex", DataType="text")
 
         tt3 = ODM.TranslatedText(_content="Visit Date", lang="en")
-        q3 = ODM.Question(TranslatedText=[tt3])
+        ODM.Question(TranslatedText=[tt3])
         self.item3 = ODM.ItemDef(OID="IT.VDAT", Name="VISITDAT", DataType="date")
 
         self.ref1 = ODM.ItemRef(ItemOID="IT.AGE", Mandatory="Yes", OrderNumber=1)

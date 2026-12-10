@@ -1,7 +1,6 @@
 from unittest import TestCase
 import odmlib.odm_1_3_2.model as ODM
 import odmlib.odm_parser as ODM_PARSER
-import xml.etree.ElementTree as ET
 import os
 import tempfile
 import datetime

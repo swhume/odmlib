@@ -27,7 +27,7 @@ class TestODMLoader(TestCase):
 
     def test_unknown_loader(self):
         with self.assertRaises(OdmlibTypeError):
-            loader = LD.ODMLoader(self.test_mdv_find_by_OID())
+            LD.ODMLoader(self.test_mdv_find_by_OID())
 
     def test_open_odm_document(self):
         root = self.loader.open_odm_document(self.odm_file)
@@ -36,17 +36,17 @@ class TestODMLoader(TestCase):
         self.assertEqual("www.cdisc.org.Studycdisc01-Define-XML_2.0.0", root.attrib["FileOID"])
 
     def test_load_odm(self):
-        root = self.loader.open_odm_document(self.odm_file)
+        self.loader.open_odm_document(self.odm_file)
         odm = self.loader.load_odm()
         self.assertEqual("www.cdisc.org.Studycdisc01-Define-XML_2.0.0", odm.FileOID)
 
     def test_load_missing(self):
-        root = self.loader.open_odm_document(self.odm_file)
+        self.loader.open_odm_document(self.odm_file)
         with self.assertRaises(AttributeError):
-            odm = self.loader.load_standard()
+            self.loader.load_standard()
 
     def test_load_study(self):
-        root = self.loader.open_odm_document(self.odm_file)
+        self.loader.open_odm_document(self.odm_file)
         study = self.loader.load_study()
         self.assertEqual("cdisc01", study.OID)
 
@@ -57,12 +57,12 @@ class TestODMLoader(TestCase):
         self.assertEqual("www.cdisc.org.Studycdisc01-Define-XML_2.0.0", odm["FileOID"])
 
     def test_load_odm_json(self):
-        root = self.jloader.open_odm_document(self.odm_file_json)
+        self.jloader.open_odm_document(self.odm_file_json)
         odm = self.jloader.load_odm()
         self.assertEqual("www.cdisc.org.Studycdisc01-Define-XML_2.0.0", odm.FileOID)
 
     def test_load_study_json(self):
-        root = self.jloader.open_odm_document(self.odm_file_json)
+        self.jloader.open_odm_document(self.odm_file_json)
         study = self.jloader.load_study()
         self.assertEqual("cdisc01", study.OID)
         study = self.jloader.Study()

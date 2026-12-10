@@ -12,6 +12,11 @@ Install from PyPI::
 
     pip install odmlib
 
+Every release on PyPI since 0.2.0rc1 carries a signed attestation that it was published
+from the odmlib GitHub repository. The `Verifying a release
+<https://github.com/swhume/odmlib/blob/master/SECURITY.md#verifying-a-release>`_ section
+of SECURITY.md shows how to check it.
+
 For development (editable install with all dev tools)::
 
     git clone https://github.com/swhume/odmlib.git

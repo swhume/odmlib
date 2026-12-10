@@ -1,0 +1,44 @@
+name: CodeQL
+
+# Replaces CodeQL "default setup", which scanned only master. This also scans every
+# push and PR to develop. Turn default setup off (Settings > Code security > CodeQL
+# analysis) when this lands: while it is on, GitHub rejects this workflow's results.
+on:
+  push:
+    branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
+  schedule:
+    # Weekly, so new CodeQL queries also run against code that has not changed.
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write  # upload results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        # Same languages and query suite ("default") as the default setup it replaces.
+        language: [actions, python]
+
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          # Same category names as default setup, so existing alerts carry over.
+          category: "/language:${{ matrix.language }}"

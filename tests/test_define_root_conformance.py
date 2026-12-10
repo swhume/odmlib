@@ -8,9 +8,7 @@ root before reaching any per-element schema.
 import os
 from unittest import TestCase
 
-import odmlib.define_2_0.model as DEF20
 import odmlib.define_2_0.rules.metadata_schema as METADATA_20
-import odmlib.define_2_1.model as DEF21
 import odmlib.define_2_1.rules.metadata_schema as METADATA_21
 import odmlib.define_loader as DL
 import odmlib.loader as LD

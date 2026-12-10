@@ -14,7 +14,7 @@ class TestNamespaceLeak(unittest.TestCase):
             is_default=True, is_reset=True,
         )
         # Re-import to trigger __init__.py (already loaded, but reset proves the point)
-        import odmlib  # noqa: F811
+        import odmlib  # noqa: F401
         # After reset + bare import, 'def' should not be present
         self.assertNotIn("def", NS.NamespaceRegistry().namespaces)
 

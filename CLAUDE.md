@@ -30,7 +30,7 @@ pip install -e .
 
 **Dependencies:** xmlschema, validators, Cerberus, pathvalidate
 
-**Dev dependencies (installed via `.[dev]`):** pytest, pytest-cov, sphinx, sphinx-rtd-theme, mypy
+**Dev dependencies (installed via `.[dev]`):** pytest, pytest-cov, sphinx, sphinx-rtd-theme, mypy, ruff
 
 ## Claude Code Skill
 
@@ -97,13 +97,27 @@ python -m unittest tests.test_odm_loader.TestODMLoader.test_odm_to_xml -v
 
 ### Type checking
 
-odmlib has known mypy errors, listed in `scripts/mypy_baseline.txt`. Check for *new* ones
-with the version CI pins (`pip install "mypy==2.4.1"`):
+odmlib has known mypy errors, listed in `scripts/mypy_baseline.txt`. CI fails on any *new*
+one. Check with the version CI pins (`pip install "mypy==2.4.1"`):
 
 ```bash
 python scripts/mypy_baseline.py            # exit 1 only on errors not in the baseline
 python scripts/mypy_baseline.py --update   # after fixing errors, shrink the baseline and commit it
 ```
+
+### Linting
+
+CI runs ruff with the error-class rules in `[tool.ruff.lint]` (`E4`, `E7`, `E9`, `F`), and it
+must report no findings. Use the version CI pins (`pip install "ruff==0.17.6"`). The rules are
+listed explicitly because recent ruff releases enable a much broader default set. Lint only:
+never run `ruff format` or another formatter over the code base.
+
+```bash
+ruff check odmlib tests scripts
+```
+
+An import kept for its side effect (a model module registers its namespaces on import) gets
+`# noqa: F401`, with the reason in a comment on the line above.
 
 ## Architecture
 

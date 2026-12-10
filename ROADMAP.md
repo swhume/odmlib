@@ -262,8 +262,13 @@ Remaining ARM items (Cerberus rules, type stubs) target v0.4.0 alongside the bro
 ##### Quality and Process
 
 - Raise CI coverage threshold to 90% (current local measurement is 94%).
-- Run mypy as a non-blocking CI step to begin surfacing type issues.
+- Run mypy in CI against a committed baseline of known errors (`scripts/mypy_baseline.txt`).
+  The job fails on any new error.
+- Add `ruff` linting to CI (error-class rules `E4`, `E7`, `E9`, `F`), blocking. Moved forward
+  from v0.4.0 for the OpenSSF Best Practices badge.
 - Add round-trip integration tests for any model package still missing them.
+- Add `SECURITY.md` with a vulnerability reporting process (moved forward from v0.5.0 for the
+  OpenSSF Best Practices badge).
 
 ---
 
@@ -277,7 +282,8 @@ The existing `.pyi` stubs cover four model packages but are not exhaustive and r
 
 - Adds inline type hints to core modules: `odm_element.py`, `loader.py`, `builder.py`, `dataframe.py`, `context.py`, `descriptor.py`, `typed.py`, `oid_generator.py`, `exceptions.py`, `mode.py`.
 - Adds inline type hints to the most-used model classes, prioritizing `define_2_1`.
-- Promotes `mypy` to a blocking CI step on core modules. Strict-mode promotion targets v0.5.0.
+- Clears the baselined mypy errors in core modules, so mypy passes on them with no baseline.
+  (From v0.3.0, CI already fails on any new mypy error.) Strict-mode promotion targets v0.5.0.
 
 ##### ODM-to-Dataset-JSON Converter
 
@@ -308,7 +314,7 @@ Complete docstrings on `define_2_0`, `dataset_1_0_1`, `ct_1_1_1`, and any remain
 
 ##### CI/CD
 
-- Add `ruff` linting to CI.
+- (`ruff` linting moved forward to v0.3.0.)
 - Add a packaging smoke-test job (installs from the built wheel and runs a minimal import + round-trip test).
 - Add scheduled weekly CI runs against latest dependency versions.
 - Add Codecov integration for coverage badge and PR annotations.
@@ -333,14 +339,12 @@ Adopt the Contributor Covenant v2.1 (or similar). Place at `CODE_OF_CONDUCT.md`.
 
 ##### Additional Documents
 
-- `SECURITY.md` with a vulnerability reporting process.
-- `CITATION.cff` for academic citation.
+- `CITATION.cff` for academic citation. (`SECURITY.md` moved forward to v0.3.0.)
 
 ##### Quality Gates
 
 - Promote `mypy` to strict-mode blocking on core modules.
 - Maintain CI coverage threshold at 90% (or raise to 95% if it can be sustained without becoming brittle).
-- Publish Sphinx documentation to GitHub Pages automatically on every merge to `master`.
 
 ##### AI Skill Maturity
 
@@ -456,16 +460,16 @@ The Define-XML v2.1 specification permits a `SubClass` element to contain child 
 
 | Capability | v0.2.0 | v0.3.0 | v0.4.0 | v0.5.0 |
 |-----------|--------|--------|--------|--------|
-| Test matrix (Py 3.10–3.13) | ✅ | ✅ | ✅ | ✅ |
+| Test matrix | ✅ Py 3.10–3.13 | ✅ Py 3.10–3.14 | ✅ | ✅ |
 | Coverage floor | 70% (loose) | 90% | 90% | 90% (or 95%) |
 | Docs build | ✅ | ✅ | ✅ | ✅ |
 | PyPI publish on release | ✅ | ✅ | ✅ | ✅ |
-| mypy | ❌ | Non-blocking | Blocking, core modules | Strict, core modules |
-| ruff linting | ❌ | ❌ | ✅ | ✅ |
+| mypy | ❌ | Blocking on new errors (baseline) | Blocking, core modules clean | Strict, core modules |
+| ruff linting | ❌ | ✅ | ✅ | ✅ |
 | Packaging smoke test | ❌ | ❌ | ✅ | ✅ |
 | Weekly dependency CI | ❌ | ❌ | ✅ | ✅ |
 | Codecov integration | ❌ | ❌ | ✅ | ✅ |
-| Docs auto-publish | ❌ | ❌ | ❌ | ✅ |
+| Docs auto-publish | ✅ | ✅ | ✅ | ✅ |
 
 ---
 
@@ -475,9 +479,9 @@ The Define-XML v2.1 specification permits a `SubClass` element to contain child 
 |-----------|-----------------|--------|
 | **v0.2.0** | Foundation: permissive loading, structured exceptions, ODMBuilder, Dataset-JSON v1.1, dynamic OID checking, ARM 1.0, valueset regex, pandas integration, CLAUDE.md, GOVERNANCE/CONTRIBUTING/CONTRIBUTORS, logo, GitHub Discussions, 94% coverage | May 2026 |
 | **v0.2.1** | Claude Code skill (conservative initial scope); skill feedback issue template; skill contract tests | Mid-2026 |
-| **v0.3.0** | ODM v2.0 ClinicalData/ReferenceData; SubClass nesting; remove remaining deprecations; skill update + comprehensive docstrings on high-priority packages + baseline benchmark (deferred from v0.2.1); ARM doc/test/OID-checker gaps; builder hardening; examples cleanup; coverage floor → 90% | October 2026 |
-| **v0.4.0** | Inline type hints + mypy blocking; ODM→Dataset-JSON converter; Define-XML and Dataset-JSON builders; ARM Cerberus + type hints; remaining docstring completion; ruff + smoke test + weekly CI + Codecov | Q1 2027 |
-| **v0.5.0** | Final iteration of governance docs; CoC; SECURITY.md; CITATION.cff; mypy strict; docs auto-publish; final pre-1.0 skill update + benchmark | Q2–Q3 2027 |
+| **v0.3.0** | ODM v2.0 ClinicalData/ReferenceData; SubClass nesting; remove remaining deprecations; skill update + comprehensive docstrings on high-priority packages + baseline benchmark (deferred from v0.2.1); ARM doc/test/OID-checker gaps; builder hardening; examples cleanup; coverage floor → 90%; SECURITY.md; ruff + mypy new-error gate in CI | October 2026 |
+| **v0.4.0** | Inline type hints + mypy clean on core modules; ODM→Dataset-JSON converter; Define-XML and Dataset-JSON builders; ARM Cerberus + type hints; remaining docstring completion; smoke test + weekly CI + Codecov | Q1 2027 |
+| **v0.5.0** | Final iteration of governance docs; CoC; CITATION.cff; mypy strict; final pre-1.0 skill update + benchmark | Q2–Q3 2027 |
 | **v1.0.0** | API freeze; benchmark re-run; classifier update to Production/Stable; release announcement | Q4 2027 |
 
 ---

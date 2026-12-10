@@ -51,6 +51,9 @@ See ROADMAP.md for the path to v1.0
 pip install odmlib
 ```
 
+Every release on PyPI since 0.2.0rc1 carries a signed attestation that it was published from
+this repository. [SECURITY.md](SECURITY.md#verifying-a-release) shows how to verify it.
+
 For development:
 
 ```bash
@@ -707,5 +710,13 @@ python -m pytest tests/test_odm_loader.py -v
 
 ## Contributing
 
-Issues and pull requests are welcome at
-[https://github.com/swhume/odmlib/issues](https://github.com/swhume/odmlib/issues).
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to
+contribute; open pull requests against the `develop` branch.
+
+- Bug reports and feature requests: [GitHub Issues](https://github.com/swhume/odmlib/issues)
+- Questions and ideas: [GitHub Discussions](https://github.com/swhume/odmlib/discussions)
+
+## Security
+
+Please report vulnerabilities privately, not in a public issue: see [SECURITY.md](SECURITY.md).
+It also explains how to verify that a release was published from this repository.

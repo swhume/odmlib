@@ -1,0 +1,46 @@
+name: Feature request
+description: Suggest a new capability or an improvement to odmlib.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. For open-ended questions or ideas you'd like to discuss
+        first, [GitHub Discussions](https://github.com/swhume/odmlib/discussions) may be a
+        better fit.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem or use case
+      description: What are you trying to do, and what makes it hard with odmlib today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you'd like
+      description: >-
+        The feature or change you have in mind. A sketch of the API you'd like to call is
+        welcome.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: Anything you've tried or considered instead.
+    validations:
+      required: false
+
+  - type: textarea
+    id: standards
+    attributes:
+      label: Standard(s) involved
+      description: >-
+        e.g. ODM 1.3.2, ODM 2.0, Define-XML 2.1, Dataset-JSON 1.1, ARM 1.0, CT-XML. Links to
+        the relevant section of the specification help.
+    validations:
+      required: false

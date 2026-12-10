@@ -44,9 +44,9 @@ class TestCodeListItem(TestCase):
         self.assertEqual(len(cli.Decode.TranslatedText), 1)
         # test translating missing element into dict
         with self.assertRaises(AttributeError):
-            cli_dict = cli.to_dict()
+            cli.to_dict()
         with self.assertRaises(AttributeError):
-            cli_xml = cli.to_xml()
+            cli.to_xml()
 
     def test_to_json(self):
         attrs = self._set_attributes()

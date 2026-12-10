@@ -24,12 +24,10 @@ Usage::
 from __future__ import annotations
 
 import importlib
-import warnings
 from typing import Any, Optional
 
 from odmlib.exceptions import ErrorReporting, OdmlibOIDError
 from odmlib.odm_element import ODMElement
-import odmlib.typed as T
 
 
 # ---------------------------------------------------------------------------

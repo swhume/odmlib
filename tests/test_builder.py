@@ -312,7 +312,6 @@ class TestODMBuilderRoundTrip(TestCase):
 
     def test_to_xml_round_trip(self):
         """Builder document can be serialised to XML."""
-        import xml.etree.ElementTree as ET
         xml_elem = self.odm.to_xml()
         self.assertIsNotNone(xml_elem)
         elem_name = xml_elem.tag[xml_elem.tag.find("}") + 1:]

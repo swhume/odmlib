@@ -11,7 +11,6 @@ from unittest import TestCase
 
 import odmlib.define_2_1.model as DEFINE
 import odmlib.odm_1_3_2.model as ODM
-import odmlib.odm_element as OE
 import odmlib.typed as T
 from odmlib.exceptions import OdmlibRequiredAttributeError, OdmlibTypeError
 

@@ -17,7 +17,7 @@ class TestItemDef(TestCase):
     def test_add_range_check(self):
         rc = ODM.RangeCheck(Comparator="EQ", SoftHard="Soft")
         tt1 = ODM.TranslatedText(_content="invalid test code", lang="en")
-        tt2 = ODM.TranslatedText(_content="code de test invalide", lang="fr")
+        ODM.TranslatedText(_content="code de test invalide", lang="fr")
         rc.CheckValue = [ODM.CheckValue(_content="DIABP")]
         rc.FormalExpression = [ODM.FormalExpression(Context="Python 3.7", _content="print('hello world')")]
         rc.MeasurementUnitRef = ODM.MeasurementUnitRef(MeasurementUnitOID="ODM.MU.UNITS")

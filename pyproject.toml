@@ -50,6 +50,7 @@ docs = [
 dev = [
     "odmlib[test,docs,dataframe]",
     "mypy>=1.0",
+    "ruff>=0.17",
 ]
 
 # PyInstaller discovers odmlib's hook through this entry point (issue #37).
@@ -80,6 +81,12 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+
+[tool.ruff.lint]
+# Error-class rules only: pyflakes (F) and pycodestyle's error groups (E4, E7, E9).
+# Listed explicitly because recent ruff releases enable a much broader default set.
+# Lint only: the project does not use `ruff format`.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
 python_version = "3.10"

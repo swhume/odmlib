@@ -1,5 +1,4 @@
 """Tests for the odmlib exception hierarchy (Phase 1)."""
-import warnings
 from unittest import TestCase
 
 import odmlib
@@ -13,7 +12,6 @@ from odmlib.exceptions import (
     OdmlibTypeError,
     OdmlibParsingError,
     OdmlibLoaderStateError,
-    OdmlibSerializationError,
     OdmlibNamespaceError,
     OdmlibWarning,
     OdmlibDeprecationWarning,

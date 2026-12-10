@@ -691,6 +691,44 @@ loads it.
   compressed data or not UTF-8 also raises `OdmlibParsingError`, with the original error
   chained as `__cause__`.
 
+### Security — vulnerability reporting and verifiable releases
+
+- **`SECURITY.md`** explains how to report a vulnerability privately (GitHub private
+  vulnerability reporting). It sets the response commitment (acknowledgement within 7
+  days), and covers supported versions, the disclosure process, and odmlib's security
+  model for untrusted documents. It also shows how to verify a release's PEP 740
+  attestation with `pypi-attestations`. README, CONTRIBUTING, the bug-report template and
+  a new issue-chooser link point to it.
+- **The publishing workflow is split** (`.github/workflows/publish.yml`). The package is
+  built in a job with no publishing credential; only the separate publish job, in the
+  `pypi` environment, can mint the PyPI OIDC token. Attestations are requested
+  explicitly, and the workflow has no default permissions.
+- **Every GitHub Action is pinned to a commit SHA.** Dependabot (`.github/dependabot.yml`)
+  keeps the pins and the Python dependencies current, through pull requests to `develop`.
+- **Docs deployment is a separate job.** Building the docs runs with read-only access;
+  only the deploy job, on a push to `master`, can write to the repository.
+- **CodeQL scans `develop` as well as `master`** (`.github/workflows/codeql.yml`),
+  replacing CodeQL default setup, which scanned only `master`.
+
+### Changed — lint gate and blocking type check in CI
+
+- **ruff runs in CI** (`ruff==0.17.6`, rules `E4`, `E7`, `E9` and `F`, selected in
+  `[tool.ruff.lint]`) and must report no findings; `ruff` joins the `dev` extra. The 71
+  existing findings are fixed, none of them changing behavior:
+  - unused imports and variables, mostly in tests;
+  - four dictionary literals that repeated a key with an identical value: `FileType` in
+    the ODM 1.3.2 Cerberus schema for `ODM`, and `Name` in three test fixtures;
+  - three lambdas assigned to names in tests.
+
+  `dataset_1_0_1.model` keeps its import of the ODM 1.3.2 model, which registers that
+  model's namespaces, but drops the unused `ODM` alias that its own `ODM` class shadowed.
+- **mypy fails the build on a new error.** The job no longer has `continue-on-error`. It
+  still fails only on errors missing from `scripts/mypy_baseline.txt`, which shrinks from
+  111 to 110 errors (the shadowed alias above).
+- **Contributing.** CONTRIBUTING names `develop` as the pull-request target and documents
+  the lint, type-check and build commands. Bug-report and feature-request issue templates
+  are added, and `.gitignore` covers `.venv/`, `.env`, `.pypirc` and `*.pem`.
+
 ## [0.2.1] - 2026-08-27
 
 ### Added — Claude Code skill
@@ -1326,7 +1364,7 @@ with no descriptor is **inert** — unused data. A `ValueSetString` descriptor w
 the loud one: `validate()` maps the unknown sentinel to `False` and the descriptor then
 raises for every value, so the attribute cannot be set at all.
 
-## [0.2.0]- 2026-06-23
+## [0.2.0] - 2026-06-23
 
 ### Added
 
@@ -1750,6 +1788,10 @@ from odmlib.oid_generator import create_oid_checker
 checker = create_oid_checker("odm_1_3_2")
 ```
 
+## [0.2.0rc1] - 2026-05-20
+
+Release candidate for 0.2.0. Its changes are listed under [0.2.0].
+
 ## [0.1.4] - Previous Release
 
 - Last release using legacy `setup.py` packaging
@@ -1758,4 +1800,5 @@ checker = create_oid_checker("odm_1_3_2")
 [Unreleased]: https://github.com/swhume/odmlib/compare/v0.2.1...HEAD
 [0.2.1]: https://github.com/swhume/odmlib/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/swhume/odmlib/compare/v0.1.4...v0.2.0
+[0.2.0rc1]: https://github.com/swhume/odmlib/compare/v0.1.4...v0.2.0rc1
 [0.1.4]: https://github.com/swhume/odmlib/releases/tag/v0.1.4

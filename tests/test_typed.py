@@ -1,6 +1,5 @@
 import unittest
 import odmlib.odm_1_3_2.model as ODM
-import odmlib.odm_1_3_2.rules.metadata_schema as METADATA
 import datetime
 import odmlib.typed as T
 import odmlib.odm_element as OE

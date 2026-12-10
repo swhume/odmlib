@@ -10,7 +10,6 @@ odmlib/context.py: error: "bool" is invalid as return type for "__exit__" that a
 odmlib/context.py: error: Argument 1 to "set_mode" has incompatible type "ValidationMode | int"; expected "ValidationMode"  [arg-type]
 odmlib/context.py: error: Module has no attribute "_validation_mode"; maybe "ValidationMode"?  [attr-defined]
 odmlib/dataframe.py: error: Need type annotation for "row_values" (hint: "row_values: list[<type>] = ...")  [var-annotated]
-odmlib/dataset_1_0_1/model.py: error: Name "ODM" already defined (by an import)  [no-redef]
 odmlib/dataset_json_1_1/define_builder.py: error: Argument 1 to "append" of "list" has incompatible type "EnumeratedItem"; expected "CodeListItem"  [arg-type]
 odmlib/dataset_json_1_1/define_builder.py: error: Argument 1 to "is_permissive" has incompatible type "int"; expected "ValidationMode"  [arg-type]
 odmlib/dataset_json_1_1/define_builder.py: error: Argument 1 to "is_permissive" has incompatible type "int"; expected "ValidationMode"  [arg-type]

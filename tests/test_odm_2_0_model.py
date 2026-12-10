@@ -1274,7 +1274,6 @@ class TestValueSetsMatchTheXSDV2(TestCase):
         an identity comparison cannot, because the fallback also runs in the
         other direction for keys only ``odm_2_0`` has.
         """
-        import json
         import odmlib.valueset as VS
         block = VS.ValueSetLoader.load_valuesets()["odm_2_0"]
         for key in ("MethodDef.Type", "User.UserType", "ODM.ODMVersion",
@@ -1293,12 +1292,16 @@ class TestPhase4SchemaValidV2(TestCase):
 
     @staticmethod
     def _build():
-        desc = lambda t: ODM2.Description(TranslatedText=[_tt(t)])
-        cond = lambda oid, name: ODM2.ConditionDef(
-            OID=oid, Name=name, Description=desc(name),
-            MethodSignature=ODM2.MethodSignature(),
-            FormalExpression=[ODM2.FormalExpression(
-                Context="Python", Code=ODM2.Code(_content="True"))])
+        def desc(t):
+            return ODM2.Description(TranslatedText=[_tt(t)])
+
+        def cond(oid, name):
+            return ODM2.ConditionDef(
+                OID=oid, Name=name, Description=desc(name),
+                MethodSignature=ODM2.MethodSignature(),
+                FormalExpression=[ODM2.FormalExpression(
+                    Context="Python", Code=ODM2.Code(_content="True"))])
+
         proto = ODM2.Protocol(
             Description=desc("Study protocol"),
             StudySummary=ODM2.StudySummary(StudyParameter=[

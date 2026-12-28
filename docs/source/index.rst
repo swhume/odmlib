@@ -1,6 +1,10 @@
 odmlib Documentation
 ====================
 
+.. image:: https://www.bestpractices.dev/projects/16541/badge
+   :target: https://www.bestpractices.dev/projects/16541
+   :alt: OpenSSF Best Practices
+
 odmlib is a Python library for creating, parsing, and validating CDISC ODM
 (Operational Data Model) documents and extensions including Define-XML,
 Dataset-XML, and CT-XML.

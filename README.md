@@ -1,6 +1,7 @@
 # odmlib
 
 [![CI](https://github.com/swhume/odmlib/actions/workflows/ci.yml/badge.svg)](https://github.com/swhume/odmlib/actions/workflows/ci.yml)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16541/badge)](https://www.bestpractices.dev/projects/16541)
 [![PyPI version](https://img.shields.io/pypi/v/odmlib)](https://pypi.org/project/odmlib/)
 [![Python versions](https://img.shields.io/pypi/pyversions/odmlib)](https://pypi.org/project/odmlib/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)

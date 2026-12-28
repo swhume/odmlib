@@ -693,6 +693,9 @@ loads it.
 
 ### Security — vulnerability reporting and verifiable releases
 
+- **odmlib meets the OpenSSF Best Practices passing criteria**
+  ([project 16541](https://www.bestpractices.dev/projects/16541)). The README and the
+  documentation home page show the badge.
 - **`SECURITY.md`** explains how to report a vulnerability privately (GitHub private
   vulnerability reporting). It sets the response commitment (acknowledgement within 7
   days), and covers supported versions, the disclosure process, and odmlib's security
